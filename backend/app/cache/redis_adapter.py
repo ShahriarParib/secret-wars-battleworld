@@ -30,6 +30,21 @@ class RedisCacheAdapter:
         """Build an adapter from a Redis URL."""
         return cls(redis.from_url(url, decode_responses=True))
 
+    @property
+    def is_redis(self) -> bool:
+        """Whether this adapter is backed by Redis at all.
+
+        The realtime leaderboard store needs richer commands than the cache port
+        offers (sorted sets, Pub/Sub), so it asks for the underlying client rather than
+        re-implementing those on top of get/set.
+        """
+        return True
+
+    @property
+    def client(self) -> Any:
+        """The underlying Redis client, for callers that need sorted sets or Pub/Sub."""
+        return self._client
+
     async def get(self, key: str) -> str | None:
         try:
             value = await self._client.get(key)

@@ -53,7 +53,52 @@ class MatchRepository(Protocol):
         verified: bool,
         signature: str,
     ) -> Match:
-        """Insert a match and return it."""
+        """Insert an already-finished match and return it."""
+        ...
+
+    async def start_in_progress(
+        self,
+        *,
+        player_id: uuid.UUID,
+        villain_id: str,
+        hero_ids: list[str],
+        difficulty_id: str,
+        seed: int,
+        started_at: datetime,
+    ) -> Match:
+        """Open a match that has no result yet.
+
+        The seed is chosen by the caller and stored, so the finish endpoint can confirm
+        the submitted replay used the randomness the server handed out.
+        """
+        ...
+
+    async def finish(
+        self,
+        *,
+        match_id: uuid.UUID,
+        player_id: uuid.UUID,
+        score: int,
+        rank: str,
+        turns_taken: int,
+        clear_ms: int,
+        signature: str,
+        claimed_score: int,
+        verification_status: str,
+        verified: bool,
+        flag_reasons: dict[str, Any],
+        engine_version: str,
+        seed: int,
+        replay_payload: dict[str, Any],
+        replay_gzip: bytes,
+    ) -> Match | None:
+        """Close a match and store its replay in one conditional write.
+
+        The update matches on ``id``, ``player_id`` and ``status='in_progress'``. When
+        it matches no row the method returns ``None`` and writes nothing at all, which
+        is how a concurrent second submit is turned into a 409 instead of a second
+        result: exactly one caller can observe the transition.
+        """
         ...
 
     async def attach_replay(
@@ -73,6 +118,10 @@ class MatchRepository(Protocol):
 
     async def leaderboard(self, *, villain_id: str, difficulty_id: str, limit: int) -> list[Match]:
         """Return the top verified matches for a villain and difficulty."""
+        ...
+
+    async def get_many(self, match_ids: list[uuid.UUID]) -> list[Match]:
+        """Return the given matches, in no particular order. Missing ids are skipped."""
         ...
 
 

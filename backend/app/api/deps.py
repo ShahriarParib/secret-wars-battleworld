@@ -8,12 +8,19 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.cache.leaderboard import (
+    InMemoryLeaderboardStore,
+    LeaderboardStore,
+    build_leaderboard_store,
+)
+from app.core.config import Settings
 from app.models.db import Player
 from app.repositories.sql import (
     SqlMatchRepository,
     SqlPlayerRepository,
     SqlProgressionRepository,
 )
+from app.security.rate_limit import RateLimitDecision, SlidingWindowRateLimiter
 from app.services.tokens import hash_token
 
 
@@ -80,3 +87,90 @@ async def current_player(
 
 
 CurrentPlayer = Annotated[Player, Depends(current_player)]
+
+
+def get_app_settings(request: Request) -> Settings:
+    """The settings this application was built with.
+
+    Read from application state rather than the process-wide cache, so an app
+    constructed with explicit settings in a test never borrows the environment's.
+    """
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
+
+
+def get_leaderboard_store(request: Request) -> LeaderboardStore:
+    """The realtime leaderboard store, built once per application.
+
+    The test fixture wires ``state.cache`` directly and never runs the lifespan, so the
+    store is created on first use rather than assumed to exist.
+    """
+    store: LeaderboardStore | None = getattr(request.app.state, "leaderboard", None)
+    if store is None:
+        store = build_leaderboard_store(request.app.state.cache)
+        request.app.state.leaderboard = store
+    return store
+
+
+LeaderboardStoreDep = Annotated[LeaderboardStore, Depends(get_leaderboard_store)]
+
+
+def _limiter(request: Request, *, limit: int, window_seconds: int) -> SlidingWindowRateLimiter:
+    return SlidingWindowRateLimiter(
+        request.app.state.cache, limit=limit, window_seconds=window_seconds
+    )
+
+
+def get_start_limiter(request: Request, settings: AppSettings) -> SlidingWindowRateLimiter:
+    """Rate limiter for ``POST /matches/start``."""
+    return _limiter(
+        request,
+        limit=settings.match_start_rate_limit,
+        window_seconds=settings.match_start_rate_window_seconds,
+    )
+
+
+def get_finish_limiter(request: Request, settings: AppSettings) -> SlidingWindowRateLimiter:
+    """Rate limiter for ``POST /matches/{id}/finish``."""
+    return _limiter(
+        request,
+        limit=settings.match_finish_rate_limit,
+        window_seconds=settings.match_finish_rate_window_seconds,
+    )
+
+
+StartLimiter = Annotated[SlidingWindowRateLimiter, Depends(get_start_limiter)]
+FinishLimiter = Annotated[SlidingWindowRateLimiter, Depends(get_finish_limiter)]
+
+
+def enforce_rate_limit(decision: RateLimitDecision) -> None:
+    """Raise 429 when a rate-limit decision denied the request."""
+    if decision.allowed:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many requests",
+        headers={"Retry-After": str(decision.retry_after_seconds)},
+    )
+
+
+__all__ = [
+    "AppSettings",
+    "CurrentPlayer",
+    "FinishLimiter",
+    "InMemoryLeaderboardStore",
+    "LeaderboardStoreDep",
+    "SessionDep",
+    "StartLimiter",
+    "current_player",
+    "enforce_rate_limit",
+    "get_app_settings",
+    "get_leaderboard_store",
+    "get_match_repo",
+    "get_player_repo",
+    "get_progression_repo",
+    "get_session",
+]

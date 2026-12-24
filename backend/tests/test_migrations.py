@@ -1,4 +1,10 @@
-"""Alembic round-trip: upgrade head, downgrade -1, upgrade head again."""
+"""Alembic round-trips: head -> base -> head, and a per-revision round-trip.
+
+The revision chain has two steps, so ``downgrade -1`` from head only undoes
+``0002_match_verification``. A full round-trip therefore goes to ``base``; the
+per-revision test below covers the step itself by asserting the columns it owns appear
+and disappear.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +24,16 @@ EXPECTED_TABLES = {
     "telemetry_events",
 }
 
+#: Columns owned by 0002_match_verification.
+MATCH_VERIFICATION_COLUMNS = {
+    "status",
+    "started_at",
+    "seed",
+    "claimed_score",
+    "verification_status",
+    "flag_reasons",
+}
+
 
 @pytest.fixture
 def migrated_url(tmp_path: Path) -> str:
@@ -33,12 +49,23 @@ async def _tables(url: str) -> set[str]:
         await engine.dispose()
 
 
-async def test_upgrade_downgrade_upgrade(migrated_url: str) -> None:
+async def _columns(url: str, table: str) -> set[str]:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            return await conn.run_sync(
+                lambda sync: {col["name"] for col in inspect(sync).get_columns(table)}
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_upgrade_to_base_and_back(migrated_url: str) -> None:
     run_migrations(migrated_url, "head")
     after_upgrade = await _tables(migrated_url)
     assert after_upgrade >= EXPECTED_TABLES
 
-    run_migrations(migrated_url, "-1", direction="down")
+    run_migrations(migrated_url, "base", direction="down")
     after_downgrade = await _tables(migrated_url)
     assert EXPECTED_TABLES.isdisjoint(after_downgrade)
 
@@ -56,6 +83,24 @@ async def test_downgrade_to_base_is_clean(migrated_url: str) -> None:
     assert EXPECTED_TABLES.isdisjoint(remaining)
 
 
+async def test_match_verification_revision_round_trips(migrated_url: str) -> None:
+    """The 0002 columns appear at head and disappear one step back."""
+    run_migrations(migrated_url, "head")
+    assert await _columns(migrated_url, "matches") >= MATCH_VERIFICATION_COLUMNS
+    assert "payload_gzip" in await _columns(migrated_url, "match_replays")
+
+    run_migrations(migrated_url, "-1", direction="down")
+    after_downgrade = await _columns(migrated_url, "matches")
+    assert MATCH_VERIFICATION_COLUMNS.isdisjoint(after_downgrade)
+    assert "payload_gzip" not in await _columns(migrated_url, "match_replays")
+
+    # The tables themselves survive a single step: only 0002 was undone.
+    assert (await _tables(migrated_url)) >= EXPECTED_TABLES
+
+    run_migrations(migrated_url, "head")
+    assert await _columns(migrated_url, "matches") >= MATCH_VERIFICATION_COLUMNS
+
+
 async def test_leaderboard_index_exists_after_upgrade(migrated_url: str) -> None:
     run_migrations(migrated_url, "head")
 
@@ -70,3 +115,4 @@ async def test_leaderboard_index_exists_after_upgrade(migrated_url: str) -> None
 
     assert "ix_matches_leaderboard" in indexes
     assert "ix_matches_player_created" in indexes
+    assert "ix_matches_in_progress" in indexes
