@@ -1,0 +1,279 @@
+/**
+ * The game's screen flow, as an explicit finite state machine.
+ *
+ * Every screen is a state and every legal move between screens is a transition listed here.
+ * Nothing else may change the current screen: a component asks to transition and gets either
+ * the next state or an error. That keeps "can I get from the title to the leaderboard, and
+ * can I reach Doomstadt before beating the barons?" answerable by reading one table.
+ *
+ * The machine is pure. It holds no timers, reads no clock and touches no DOM, so the whole
+ * flow is unit-testable in Node.
+ */
+
+import type { GameRules } from './rules';
+import { isDoomstadtUnlocked } from './rules';
+
+/** Every screen the game can be on. */
+export type GameStateId =
+  | 'TITLE'
+  | 'ROSTER'
+  | 'BATTLEWORLD'
+  | 'BATTLE_INTRO'
+  | 'FIGHT'
+  | 'RESULT'
+  | 'REPLAY'
+  | 'LEADERBOARD';
+
+/** All states, in flow order. */
+export const GAME_STATES: readonly GameStateId[] = [
+  'TITLE',
+  'ROSTER',
+  'BATTLEWORLD',
+  'BATTLE_INTRO',
+  'FIGHT',
+  'RESULT',
+  'REPLAY',
+  'LEADERBOARD',
+];
+
+/** Every event the machine accepts. */
+export type GameEvent =
+  | { readonly type: 'START' }
+  | { readonly type: 'PARTY_CONFIRMED' }
+  | { readonly type: 'BATTLE_SELECTED'; readonly villain_id: string }
+  | { readonly type: 'INTRO_DONE' }
+  | { readonly type: 'FIGHT_ENDED' }
+  | { readonly type: 'WATCH_REPLAY' }
+  | { readonly type: 'REPLAY_DONE' }
+  | { readonly type: 'SHOW_LEADERBOARD' }
+  | { readonly type: 'BACK_TO_TITLE' }
+  | { readonly type: 'BACK' }
+  | { readonly type: 'FIGHT_ABORTED' };
+
+export type TransitionResult =
+  | { readonly ok: true; readonly state: GameStateId }
+  | { readonly ok: false; readonly reason: string };
+
+/** What the machine tracks between transitions. */
+export interface GameContext {
+  readonly rules: GameRules;
+  readonly defeated_baron_ids: readonly string[];
+  readonly selected_villain_id: string | null;
+}
+
+export interface GameMachine {
+  readonly state: GameStateId;
+  readonly context: GameContext;
+  readonly history: readonly GameStateId[];
+}
+
+/** Thrown by `transition` when an event is not legal in the current state. */
+export class InvalidTransitionError extends Error {
+  constructor(
+    readonly from: GameStateId,
+    readonly event: GameEvent['type'],
+    readonly reason: string,
+  ) {
+    super(`cannot ${event} from ${from}: ${reason}`);
+    this.name = 'InvalidTransitionError';
+  }
+}
+
+/** The Doomstadt gate message, for UI that needs to explain the lock. */
+export function doomstadtLockMessage(rules: GameRules): string {
+  return rules.gates.doomstadt.locked_message;
+}
+
+/** Build the machine at the title screen. */
+export function createGameMachine(
+  rules: GameRules,
+  defeatedBaronIds: readonly string[] = [],
+): GameMachine {
+  return {
+    state: 'TITLE',
+    context: { rules, defeated_baron_ids: [...defeatedBaronIds], selected_villain_id: null },
+    history: ['TITLE'],
+  };
+}
+
+/** The Doom boss id, i.e. the villain Doomstadt gates. */
+export function doomId(rules: GameRules): string {
+  const doom = rules.villains.find((villain) => !villain.baron);
+  if (doom === undefined) {
+    throw new Error('contract has no non-baron boss');
+  }
+  return doom.id;
+}
+
+/** Whether `villainId` may be selected with the barons defeated so far. */
+export function canSelectVillain(
+  context: GameContext,
+  villainId: string,
+): TransitionResult {
+  if (!context.rules.villains.some((villain) => villain.id === villainId)) {
+    return { ok: false, reason: `unknown villain ${villainId}` };
+  }
+  if (villainId !== doomId(context.rules)) {
+    return { ok: true, state: 'BATTLE_INTRO' };
+  }
+  if (isDoomstadtUnlocked(context.rules, context.defeated_baron_ids)) {
+    return { ok: true, state: 'BATTLE_INTRO' };
+  }
+  return { ok: false, reason: doomstadtLockMessage(context.rules) };
+}
+
+/** Record a defeated baron, so Doomstadt unlocks once all of them have fallen. */
+export function recordBaronDefeat(machine: GameMachine, villainId: string): GameMachine {
+  const { rules } = machine.context;
+  const isBaron = rules.villains.some((villain) => villain.id === villainId && villain.baron);
+  if (!isBaron) {
+    return machine;
+  }
+  if (machine.context.defeated_baron_ids.includes(villainId)) {
+    return machine;
+  }
+  return {
+    ...machine,
+    context: {
+      ...machine.context,
+      defeated_baron_ids: [...machine.context.defeated_baron_ids, villainId],
+    },
+  };
+}
+
+/** The plain edges: events that need no gate check. */
+function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefined {
+  const key = `${state}::${event.type}`;
+  switch (key) {
+    case 'TITLE::START':
+      return 'ROSTER';
+    case 'ROSTER::PARTY_CONFIRMED':
+      return 'BATTLEWORLD';
+    case 'ROSTER::BACK':
+      return 'TITLE';
+    case 'BATTLEWORLD::BACK':
+      return 'ROSTER';
+    case 'BATTLE_INTRO::INTRO_DONE':
+      return 'FIGHT';
+    case 'BATTLE_INTRO::BACK':
+      return 'BATTLEWORLD';
+    case 'FIGHT::FIGHT_ENDED':
+      return 'RESULT';
+    case 'FIGHT::FIGHT_ABORTED':
+      return 'BATTLEWORLD';
+    case 'RESULT::WATCH_REPLAY':
+      return 'REPLAY';
+    case 'RESULT::BACK':
+      return 'BATTLEWORLD';
+    case 'RESULT::SHOW_LEADERBOARD':
+      return 'LEADERBOARD';
+    case 'REPLAY::REPLAY_DONE':
+      return 'RESULT';
+    case 'REPLAY::BACK':
+      return 'RESULT';
+    case 'LEADERBOARD::BACK':
+      return 'TITLE';
+    case 'LEADERBOARD::BACK_TO_TITLE':
+      return 'TITLE';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Apply an event, returning the next machine.
+ *
+ * @throws {InvalidTransitionError} when the event is not legal in the current state.
+ */
+export function transition(machine: GameMachine, event: GameEvent): GameMachine {
+  if (machine.state === 'BATTLEWORLD' && event.type === 'BATTLE_SELECTED') {
+    const allowed = canSelectVillain(machine.context, event.villain_id);
+    if (!allowed.ok) {
+      throw new InvalidTransitionError(machine.state, event.type, allowed.reason);
+    }
+    return {
+      state: 'BATTLE_INTRO',
+      context: { ...machine.context, selected_villain_id: event.villain_id },
+      history: [...machine.history, 'BATTLE_INTRO'],
+    };
+  }
+
+  const next = plainNext(machine.state, event);
+  if (next === undefined) {
+    throw new InvalidTransitionError(machine.state, event.type, 'not a legal transition');
+  }
+  return {
+    ...machine,
+    state: next,
+    history: [...machine.history, next],
+  };
+}
+
+/** Like `transition`, but returns a result instead of throwing. */
+export function tryTransition(machine: GameMachine, event: GameEvent): TransitionResult {
+  try {
+    return { ok: true, state: transition(machine, event).state };
+  } catch (error) {
+    if (error instanceof InvalidTransitionError) {
+      return { ok: false, reason: error.reason };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether `target` is reachable from `from` by any sequence of events.
+ *
+ * Used to prove the flow is finite and connected: every screen must be reachable from the
+ * title, and no screen may loop back into the fight without going through a selection.
+ */
+export function isReachable(from: GameStateId, target: GameStateId): boolean {
+  if (from === target) {
+    return true;
+  }
+  const seen = new Set<GameStateId>([from]);
+  const queue: GameStateId[] = [from];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === undefined) {
+      break;
+    }
+    for (const event of ALL_EVENTS) {
+      const next = plainNext(current, event);
+      if (next === undefined || seen.has(next)) {
+        continue;
+      }
+      if (next === target) {
+        return true;
+      }
+      seen.add(next);
+      queue.push(next);
+    }
+
+    // BATTLE_SELECTED is gated on the Doomstadt check, so it has no plain edge. For
+    // reachability it is enough that some baron is always selectable.
+    if (current === 'BATTLEWORLD' && !seen.has('BATTLE_INTRO')) {
+      if (target === 'BATTLE_INTRO') {
+        return true;
+      }
+      seen.add('BATTLE_INTRO');
+      queue.push('BATTLE_INTRO');
+    }
+  }
+  return false;
+}
+
+/** Every event type, with the least context a reachability check needs. */
+const ALL_EVENTS: readonly GameEvent[] = [
+  { type: 'START' },
+  { type: 'PARTY_CONFIRMED' },
+  { type: 'INTRO_DONE' },
+  { type: 'FIGHT_ENDED' },
+  { type: 'WATCH_REPLAY' },
+  { type: 'REPLAY_DONE' },
+  { type: 'SHOW_LEADERBOARD' },
+  { type: 'BACK_TO_TITLE' },
+  { type: 'BACK' },
+  { type: 'FIGHT_ABORTED' },
+];

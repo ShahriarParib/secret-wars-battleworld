@@ -26,10 +26,12 @@ jobs:
       matrix:
         include:
           - name: web
-            context: frontend
+            # Repository root: the engine imports the gameplay contract.
+            context: .
             file: frontend/Dockerfile
           - name: api
-            context: backend
+            # Repository root: the contract is baked into the image.
+            context: .
             file: backend/Dockerfile
     steps:
       - uses: actions/checkout@v4

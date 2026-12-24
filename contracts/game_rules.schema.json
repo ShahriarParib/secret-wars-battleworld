@@ -10,6 +10,7 @@
     "game",
     "formulas",
     "constants",
+    "combat",
     "heroes",
     "synergies",
     "trials",
@@ -346,6 +347,121 @@
         "crit_mult_pct": { "$ref": "#/$defs/positiveInt" },
         "break_mult_pct": { "$ref": "#/$defs/positiveInt" },
         "assist_mult_pct": { "$ref": "#/$defs/percent" }
+      }
+    },
+    "combat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turn_queue",
+        "armor_break",
+        "villain_attack",
+        "rage",
+        "overload",
+        "synergy",
+        "team_up",
+        "beyonder_collapse"
+      ],
+      "properties": {
+        "turn_queue": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ctb_threshold", "note"],
+          "properties": {
+            "ctb_threshold": { "$ref": "#/$defs/positiveInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "armor_break": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stagger_turns",
+            "pips_reset_on_break",
+            "delay_collapse_on_break",
+            "note"
+          ],
+          "properties": {
+            "stagger_turns": { "$ref": "#/$defs/nonNegativeInt" },
+            "pips_reset_on_break": { "type": "boolean" },
+            "delay_collapse_on_break": { "$ref": "#/$defs/nonNegativeInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "villain_attack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baron_power_pct", "baron_target", "note"],
+          "properties": {
+            "baron_power_pct": { "$ref": "#/$defs/positiveInt" },
+            "baron_target": { "$ref": "#/$defs/target" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "rage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max", "gain_per_hit", "gain_per_ally_down", "note"],
+          "properties": {
+            "min": { "type": "integer", "const": 0 },
+            "max": { "type": "integer", "const": 100 },
+            "gain_per_hit": { "$ref": "#/$defs/nonNegativeInt" },
+            "gain_per_ally_down": { "$ref": "#/$defs/nonNegativeInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "overload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["power_pct", "turns", "resets_rage", "note"],
+          "properties": {
+            "power_pct": { "$ref": "#/$defs/positiveInt" },
+            "turns": { "$ref": "#/$defs/positiveInt" },
+            "resets_rage": { "type": "boolean" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "synergy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max", "gain_by_slot", "note"],
+          "properties": {
+            "min": { "type": "integer", "const": 0 },
+            "max": { "type": "integer", "const": 200 },
+            "gain_by_slot": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["basic", "skill", "ult"],
+              "properties": {
+                "basic": { "$ref": "#/$defs/nonNegativeInt" },
+                "skill": { "$ref": "#/$defs/nonNegativeInt" },
+                "ult": { "$ref": "#/$defs/nonNegativeInt" }
+              }
+            },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "team_up": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requires_full_gauge", "gauge_cost", "free_interrupt", "note"],
+          "properties": {
+            "requires_full_gauge": { "type": "boolean" },
+            "gauge_cost": { "$ref": "#/$defs/nonNegativeInt" },
+            "free_interrupt": { "type": "boolean" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "beyonder_collapse": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["move_id", "countdown_turns", "note"],
+          "properties": {
+            "move_id": { "$ref": "#/$defs/id" },
+            "countdown_turns": { "$ref": "#/$defs/positiveInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        }
       }
     },
     "heroes": {

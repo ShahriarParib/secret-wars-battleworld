@@ -185,7 +185,9 @@ jobs:
       - name: Build frontend image
         uses: docker/build-push-action@v6
         with:
-          context: frontend
+          # Repository root: the engine imports the gameplay contract, so it must
+          # be in the build context.
+          context: .
           file: frontend/Dockerfile
           load: true
           tags: swb-web:ci
