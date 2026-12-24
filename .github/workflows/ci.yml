@@ -182,12 +182,26 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Secret scan (gitleaks)
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/repo" \
             zricethezav/gitleaks:v8.30.1 \
             detect --source /repo --verbose --redact --exit-code 1
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
 
       - name: Audit npm dependencies
         working-directory: frontend
@@ -197,8 +211,9 @@ jobs:
         working-directory: backend
         run: |
           set -euo pipefail
+          uv export --frozen --no-emit-project --format requirements-txt > /tmp/requirements.txt
           uvx --from pip-audit==2.10.1 pip-audit --strict --progress-spinner off \
-            --requirement <(uv export --frozen --no-emit-project --format requirements-txt)
+            --requirement /tmp/requirements.txt
 
   docker-smoke:
     name: docker-smoke
@@ -291,7 +306,7 @@ jobs:
           docker rm -f api
 
       - name: Trivy scan frontend image
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: swb-web:ci
           format: table
@@ -302,7 +317,7 @@ jobs:
           scanners: vuln
 
       - name: Trivy scan backend image
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: swb-api:ci
           format: table
