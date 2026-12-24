@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
     text,
@@ -47,10 +48,16 @@ class Player(Base):
 
 
 class Match(Base):
-    """A completed run.
+    """One run, from ``in_progress`` through to a verified or flagged result.
 
-    ``score`` is the server-recomputed value, never a client claim. A match is
-    only eligible for the leaderboard once ``verified`` is true.
+    A match is opened by ``POST /matches/start`` with no result at all, which is why
+    ``score``, ``rank``, ``turns_taken``, ``clear_ms`` and ``signature`` are nullable:
+    an unfinished match has nothing to record yet.
+
+    ``score`` is the server-recomputed value, never a client claim. ``claimed_score``
+    exists only so an anomaly can be described after the fact; nothing reads it as
+    authoritative. A match is eligible for the leaderboard only when
+    ``verification_status`` is ``verified``.
     """
 
     __tablename__ = "matches"
@@ -62,13 +69,33 @@ class Match(Base):
     villain_id: Mapped[str] = mapped_column(String(64), nullable=False)
     hero_ids: Mapped[dict[str, Any]] = mapped_column(JSONDict(), nullable=False)
     difficulty_id: Mapped[str] = mapped_column(String(16), nullable=False)
-    score: Mapped[int] = mapped_column(Integer, nullable=False)
-    rank: Mapped[str] = mapped_column(String(4), nullable=False)
-    turns_taken: Mapped[int] = mapped_column(Integer, nullable=False)
-    clear_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rank: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    turns_taken: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    clear_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TimestampTZ, nullable=False, default=utc_now)
+
+    #: ``in_progress`` until a finish is accepted, then ``completed``.
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="in_progress", server_default="in_progress"
+    )
+    #: Server clock at start. The anchor for the wall-clock plausibility check.
+    started_at: Mapped[datetime | None] = mapped_column(TimestampTZ, nullable=True)
+    #: The PRNG seed the server issued at start, re-read at finish to confirm the
+    #: submitted replay used the randomness the server handed out.
+    seed: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: What the client claimed, stored only to compare against ``score``.
+    claimed_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: ``pending`` | ``verified`` | ``flagged`` | ``rejected``.
+    verification_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    #: Stable reason codes, as a JSON object under ``reasons``.
+    flag_reasons: Mapped[dict[str, Any]] = mapped_column(
+        JSONDict(), nullable=False, default=dict, server_default=text("'{}'")
+    )
 
     player: Mapped[Player] = relationship(back_populates="matches")
     replay: Mapped[MatchReplay | None] = relationship(
@@ -86,11 +113,18 @@ class Match(Base):
             postgresql_where=text("verified"),
         ),
         Index("ix_matches_player_created", "player_id", text("created_at DESC")),
+        Index("ix_matches_in_progress", "player_id", "status"),
     )
 
 
 class MatchReplay(Base):
-    """The deterministic action log for a match, stored as JSON."""
+    """The deterministic action log for a match.
+
+    ``payload`` holds the decoded replay as JSON. ``payload_gzip`` holds the exact
+    bytes the client submitted, gzip-compressed: an action log is a long list of tiny
+    tokens that compresses to a fraction of its size, and keeping the original bytes
+    means the stored artefact is byte-identical to what was verified.
+    """
 
     __tablename__ = "match_replays"
 
@@ -104,6 +138,7 @@ class MatchReplay(Base):
     engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
     seed: Mapped[int] = mapped_column(BigInteger, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONDict(), nullable=False)
+    payload_gzip: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TimestampTZ, nullable=False, default=utc_now)
 
     match: Mapped[Match] = relationship(back_populates="replay")

@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 
 from app.api import api_router
 from app.cache import CacheAdapter, MemoryCacheAdapter, RedisCacheAdapter
+from app.cache.leaderboard import build_leaderboard_store
 from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
 from app.observability.health import router as health_router
@@ -49,9 +50,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = build_engine(config.database_url.get_secret_value())
         application.state.cache = cache
         application.state.session_factory = build_session_factory(engine)
+        # The realtime leaderboard needs sorted sets and Pub/Sub, which the cache port
+        # does not expose, so it gets its own store built from the same client.
+        application.state.leaderboard = build_leaderboard_store(cache)
         try:
             yield
         finally:
+            await application.state.leaderboard.close()
             await cache.close()
             await engine.dispose()
 
@@ -63,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None if config.is_production else "/openapi.json",
         lifespan=lifespan,
     )
+
+    application.state.settings = config
 
     application.add_middleware(RequestIdMiddleware)
 

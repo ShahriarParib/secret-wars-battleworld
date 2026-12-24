@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from app.cache import MemoryCacheAdapter
+from app.cache.leaderboard import build_leaderboard_store
 from app.core.config import Settings
 from app.main import create_app
 from fastapi import FastAPI
@@ -101,7 +102,11 @@ async def app(settings: Settings, session_factory: async_sessionmaker[AsyncSessi
     """The application wired to the migrated test database."""
     application = create_app(settings)
     application.state.session_factory = session_factory
-    application.state.cache = MemoryCacheAdapter()
+    cache = MemoryCacheAdapter()
+    application.state.cache = cache
+    # The lifespan does not run under ASGITransport, so the realtime store that the
+    # lifespan would build is wired here explicitly.
+    application.state.leaderboard = build_leaderboard_store(cache)
 
     return application
 

@@ -228,3 +228,90 @@ resolve exactly as they do locally.
 
 - Trivy is not installed in this workspace, so the two image scans in
   `docker-smoke` were **not** run locally. CI runs them.
+
+---
+
+## Slice 04 — anti-cheat match API and realtime leaderboard
+
+Branch: `feat/04-anticheat-match-api`, cut from `dev` at `3619c6d`.
+
+### What shipped
+
+Server-side verification of a submitted match. The client sends a replay plus its
+claim; the server re-runs the replay through its own engine, recomputes the score and
+rank, and stores the engine's numbers. `claimed_score` is persisted only so an anomaly
+can be described afterwards. Nothing a client sends is authoritative.
+
+| Path | Contents |
+| --- | --- |
+| `backend/app/services/sim_engine.py` | Python mirror of `frontend/src/engine/combatEngine.ts`: Mulberry32 with `Math.imul` semantics, integer-only damage/mitigation/reflect/score/rank/assist, CTB queue, heroes, villains, Team-Ups, Armor Break, Rage/Overload, collapse, Doom phases, settlement |
+| `backend/app/services/replay_codec.py` | Strict decoder for the browser's `swb-replay/1` single line: seven pipe fields, four action token shapes, nothing guessed |
+| `backend/app/services/replay_runner.py` | Rebuilds a fight from a replay; raises when the turn queue picked a different actor than the replay recorded |
+| `backend/app/services/anti_cheat.py` | Pure verifier: domain gate, token, replay, event invariants, timing, claim comparison, score ceiling |
+| `backend/app/security/signing.py` | HMAC-SHA256 `swb1` session token binding match, player, seed, rules version, issue and expiry; MAC checked with `hmac.compare_digest` before any claim is parsed |
+| `backend/app/security/rate_limit.py` | Sliding window over the cache port with a process-local fallback when Redis is unreachable |
+| `backend/app/cache/leaderboard.py` | Redis ZSET + Pub/Sub store with an in-memory fallback; `subscribe()` registers eagerly so no update is lost between subscribing and iterating |
+| `backend/app/api/v1/matches.py` | `POST /matches/start` (201) and `POST /matches/{id}/finish` (200) |
+| `backend/app/api/v1/leaderboard.py` | `GET /leaderboard` (ZSET with database fallback) and `GET /leaderboard/stream` (unbuffered SSE, 15 s heartbeat, no database session held) |
+| `backend/app/api/v1/replays.py` | `GET /replays/{match_id}`; `verified` runs only, 404 otherwise |
+| `backend/app/observability/anticheat.py` | `battleworld_anticheat_flags_total{reason}` and `battleworld_match_verifications_total{status}` |
+| `backend/migrations/versions/0002_match_verification.py` | `status`, `started_at`, `seed`, `claimed_score`, `verification_status`, `flag_reasons`, `match_replays.payload_gzip`, `ix_matches_in_progress` |
+
+### Design decisions worth recording
+
+- **The server picks the seed.** `POST /matches/start` issues it and stores it; the
+  token binds it. A client cannot re-roll a fight for better randomness.
+- **Double submit is a conditional update.** `UPDATE matches SET ... WHERE id = :id AND
+  player_id = :pid AND status = 'in_progress' RETURNING id` matches no row for the
+  loser of a race, so exactly one caller observes the transition and the others get
+  409. Tested with four concurrent submits against SQLite.
+- **A rejected submission leaves the match open.** A bad token or an undecodable
+  replay produces no score, so nothing is written and a corrected retry is still
+  possible within the token's lifetime. Only `verified` and `flagged` close a match.
+- **A flagged run is persisted, not discarded.** `verification_status='flagged'` plus
+  stable reason codes, excluded from the leaderboard and from replay publication.
+- **The SSE stream holds no session.** The snapshot query uses its own short-lived
+  session; everything after it comes from the update store.
+- **`DEMO_UNLOCK_ALL_DOMAINS` cannot reach production.** Startup raises if it is set
+  while `APP_ENV=production`.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `uv run pytest --cov=app --cov-fail-under=80` (the CI command) | 309 passed, 84.77% total |
+| `uv run ruff check .` | clean |
+| `uv run ruff format --check .` | clean, 64 files |
+| `uv run mypy app tests` (the CI command) | clean, 60 source files |
+| `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
+| `scripts/gen_parity_vectors.py` | 20 vectors, no diff against the committed file |
+| Migration round-trip | head to base to head; the 0002 columns appear and disappear one step back |
+| PR #4 CI | `contract-check`, `frontend`, `backend`, `security`, `docker-smoke` all pass |
+
+The first push failed `backend` in CI: the workflow runs `mypy app tests`, while the
+local check had been `mypy --strict app` only, so the new test helpers had never been
+type-checked. Fixed in `9509a6b`, and the local command now matches CI exactly.
+
+Red-team cases covered by tests: spoofed score, spoofed rank, spoofed turn count,
+impossible clear time, a duration longer than the server measured, Doom before four
+Barons, Doom with three Barons, tampered MAC, a token signed with another secret, an
+expired token, a token for another match, player or seed, a token for another rules
+version, a replay for another villain, difficulty, party or seed, a replay whose
+actions the turn queue would never produce, a replay that never finishes, a replay that
+continues after the fight ends, a rewound event stream, a skipped Doom phase, a gauge
+outside its bounds, a negative cooldown, and a score above the contract ceiling.
+
+### Not done
+
+- `review` was **not** executed. The skill file
+  (`~/.puku/skills-puku/review/SKILL.md`) is outside this workspace and could not be
+  read, so the skill was never invoked. This is a known gap, recorded rather than
+  papered over.
+- No browser screenshot verification. This slice ships no UI change, and the browser
+  tool is unavailable in this workspace.
+- Trivy is not installed here, so the CI image scans were not run locally.
+- The SSE stream is exercised by driving its frame generator directly.
+  `httpx.ASGITransport` awaits the whole ASGI application before returning a response,
+  so an open stream never yields headers through it; the frames, the heartbeat, the
+  board filter, the disconnect path and the end-to-end publish are all covered that
+  way, and the route's own headers are asserted on its response object.
