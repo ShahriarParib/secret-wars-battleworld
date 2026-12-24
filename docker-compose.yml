@@ -114,8 +114,10 @@ services:
 
   web:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      # Repository root, so the gameplay contract the engine imports is present
+      # at build time instead of only on the host.
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_BASE_URL: /api
     image: swb-web:local

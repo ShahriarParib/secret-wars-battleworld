@@ -1,17 +1,29 @@
 # syntax=docker/dockerfile:1.7
 # Stage 1: build the Vite bundle.
+#
+# Build context is the repository root, because the engine imports the gameplay
+# contract directly (`frontend/src/engine/rules.ts` -> `contracts/game_rules.v1.json`)
+# and TypeScript resolves that relative path during the build:
+#   docker build -f frontend/Dockerfile .
+#
+# The layout inside the image mirrors the repository (`/app/frontend` next to
+# `/app/contracts`) so those relative imports resolve exactly as they do locally.
 FROM node:22.24.0-alpine3.24 AS build
 
-WORKDIR /app
+WORKDIR /app/frontend
 
 # Install dependencies first so the layer caches on source-only changes.
 # scripts/ must be present: npm runs the `prepare` lifecycle script during
 # `npm ci`, and it exits 0 here because the build context has no .git.
-COPY package.json package-lock.json ./
-COPY scripts/ ./scripts/
+COPY frontend/package.json frontend/package-lock.json ./
+COPY frontend/scripts/ ./scripts/
 RUN npm ci
 
-COPY . .
+# The contract is the single source of truth for gameplay and is compiled into
+# the bundle, so it must be present at the path the engine imports it from.
+COPY contracts/ /app/contracts/
+
+COPY frontend/ /app/frontend/
 
 # Build-time public config only. Never put secrets in VITE_* variables.
 ARG VITE_API_BASE_URL=/api
@@ -35,9 +47,9 @@ RUN apk upgrade --no-cache \
     && rm -rf /var/cache/apk/*
 USER 101
 
-COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
-COPY --chown=101:101 security-headers.conf /etc/nginx/security-headers.conf
-COPY --from=build --chown=101:101 /app/dist /usr/share/nginx/html
+COPY --chown=101:101 frontend/nginx.conf /etc/nginx/nginx.conf
+COPY --chown=101:101 frontend/security-headers.conf /etc/nginx/security-headers.conf
+COPY --from=build --chown=101:101 /app/frontend/dist /usr/share/nginx/html
 
 EXPOSE 8080
 

@@ -179,3 +179,52 @@ slice. The checks below were run by hand and are recorded as such.
   screen — and the browser tool is unavailable in this workspace.
 - `review` was not run (see above).
 - No backend match-submission or leaderboard endpoint. Those belong to slice 04.
+
+---
+
+## Slice 03 follow-up — docker-smoke fix
+
+Branch: `feat/03-engine-core-canvas`.
+
+### Problem
+
+`docker-smoke` failed on PR #3 while every other job passed. The frontend
+image was built with `frontend/` as its Docker context, but slice 03 made
+`src/engine/rules.ts` and `src/engine/tests/engine.test.ts` import
+`contracts/*.json` from the repository root. Those files were not in the build
+context, so `tsc` failed inside the image:
+
+```
+src/engine/rules.ts(13,26): error TS2307: Cannot find module '../../../contracts/game_rules.v1.json'
+src/engine/tests/engine.test.ts(17,24): error TS2307: Cannot find module '../../../../contracts/parity_vectors.json'
+```
+
+### Fix
+
+The frontend image now builds from the repository root, like the backend image
+already did, and mirrors the repository layout inside the builder
+(`/app/frontend` beside `/app/contracts`) so the engine's relative imports
+resolve exactly as they do locally.
+
+- `frontend/Dockerfile` — root context, mirrored layout, contract copied to
+  `/app/contracts`.
+- `.github/workflows/ci.yml`, `.github/workflows/release.yml`,
+  `docker-compose.yml` — frontend build context set to the repository root.
+- `frontend/README.md` — build command corrected; the stale "engine does not
+  exist yet" note replaced.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `docker build --no-cache -f frontend/Dockerfile -t swb-web:ci .` | clean; bundle at `/usr/share/nginx/html`, runtime UID 101 |
+| Frontend smoke (as CI runs it) | 200 on `/`, `/metrics` 403, hashed asset `immutable`, CSP present |
+| Backend smoke (as CI runs it) | `/healthz` `{"status":"ok"}`, rules `1.0.0`, ETag present |
+| `docker compose config` | valid |
+| Frontend lint / typecheck / tests | clean; 137 passed |
+| Contract + parity | OK, no diff |
+
+### Not done
+
+- Trivy is not installed in this workspace, so the two image scans in
+  `docker-smoke` were **not** run locally. CI runs them.
