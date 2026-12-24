@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
 from typing import Annotated, Any, Final
 
@@ -174,7 +174,7 @@ async def leaderboard_events(
     difficulty_id: str,
     is_disconnected: Callable[[], Awaitable[bool]],
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Yield SSE frames for one board: a snapshot, then every matching update.
 
     Kept separate from the route so the frame sequence can be exercised directly. An

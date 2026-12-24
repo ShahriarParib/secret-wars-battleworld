@@ -73,7 +73,8 @@ async def _start(
         "/api/v1/matches/start", json=_start_body(villain_id, difficulty_id), headers=headers
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    body: dict[str, Any] = response.json()
+    return body
 
 
 async def _grant_all_barons(

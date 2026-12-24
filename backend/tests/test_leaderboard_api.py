@@ -12,7 +12,7 @@ import asyncio
 import gzip
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -345,10 +345,11 @@ def _frame_event(frame: bytes) -> str:
 
 def _frame_data(frame: bytes) -> dict[str, Any]:
     """The decoded ``data:`` payload of one SSE frame."""
-    return json.loads(frame.decode().split("data: ", 1)[1])
+    data: dict[str, Any] = json.loads(frame.decode().split("data: ", 1)[1])
+    return data
 
 
-async def _next_frame(frames: AsyncIterator[bytes], wait_seconds: float = 5.0) -> bytes:
+async def _next_frame(frames: AsyncGenerator[bytes, None], wait_seconds: float = 5.0) -> bytes:
     return await asyncio.wait_for(frames.__anext__(), timeout=wait_seconds)
 
 
@@ -357,7 +358,7 @@ async def _open_stream(
     snapshot: list[LeaderboardEntry] | None = None,
     *,
     heartbeat_seconds: float = 0.05,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Open a live frame generator against the application's store."""
     store = app.state.leaderboard
     return leaderboard_events(
@@ -372,6 +373,11 @@ async def _open_stream(
 
 async def _never_disconnected() -> bool:
     return False
+
+
+async def _pull(iterator: AsyncIterator[dict[str, Any]]) -> dict[str, Any]:
+    """Await the next update, as a coroutine a task can be created from."""
+    return await iterator.__anext__()
 
 
 async def test_the_stream_route_declares_an_unbuffered_event_stream(app: Any) -> None:
@@ -512,7 +518,7 @@ async def test_the_stream_stops_when_the_client_disconnects(app: Any) -> None:
     async def is_disconnected() -> bool:
         return disconnected.is_set()
 
-    frames = leaderboard_events(
+    frames: AsyncGenerator[bytes, None] = leaderboard_events(
         store=app.state.leaderboard,
         snapshot=[],
         villain_id=VILLAIN,
@@ -573,13 +579,19 @@ async def test_the_store_bounds_its_board() -> None:
     for index in range(MAX_MEMBERS + 10):
         await store.add(key, f"member-{index}", index)
 
-    assert len(await store.top(key, MAX_MEMBERS * 2)) == MAX_MEMBERS
+    ranked = await store.top(key, MAX_MEMBERS * 2)
+
+    assert ranked is not None
+    assert len(ranked) == MAX_MEMBERS
 
 
 async def test_a_slow_subscriber_does_not_block_the_publisher() -> None:
     store = InMemoryLeaderboardStore()
     subscription = await store.subscribe()
-    consumer = asyncio.create_task(anext(aiter(subscription)))
+    iterator = aiter(subscription)
+    consumer: asyncio.Task[dict[str, Any]] = asyncio.create_task(
+        _pull(iterator),
+    )
     await asyncio.sleep(0)
 
     # Far more than the queue depth: a full queue drops its oldest entry rather than
@@ -606,7 +618,7 @@ async def test_a_subscription_registers_before_it_is_consumed() -> None:
 
     await store.publish({"match_id": "early"})
 
-    received = await asyncio.wait_for(anext(aiter(subscription)), timeout=2)
+    received = await asyncio.wait_for(_pull(aiter(subscription)), timeout=2)
     assert received == {"match_id": "early"}
 
     await subscription.aclose()
@@ -618,7 +630,8 @@ async def test_closing_a_subscription_unsubscribes_it() -> None:
     subscription = await store.subscribe()
 
     await store.publish({"match_id": "x"})
-    assert (await asyncio.wait_for(anext(aiter(subscription)), timeout=2))["match_id"] == "x"
+    first = await asyncio.wait_for(_pull(aiter(subscription)), timeout=2)
+    assert first["match_id"] == "x"
 
     await subscription.aclose()
 
