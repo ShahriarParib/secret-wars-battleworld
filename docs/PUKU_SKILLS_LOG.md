@@ -279,13 +279,18 @@ can be described afterwards. Nothing a client sends is authoritative.
 
 | Check | Result |
 | --- | --- |
-| `uv run pytest` (whole backend) | 303 passed |
-| `uv run ruff check app tests migrations` | clean |
-| `uv run ruff format --check app tests migrations` | clean, 63 files |
-| `uv run mypy --strict app` | clean, 41 source files |
+| `uv run pytest --cov=app --cov-fail-under=80` (the CI command) | 309 passed, 84.77% total |
+| `uv run ruff check .` | clean |
+| `uv run ruff format --check .` | clean, 64 files |
+| `uv run mypy app tests` (the CI command) | clean, 60 source files |
 | `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
 | `scripts/gen_parity_vectors.py` | 20 vectors, no diff against the committed file |
 | Migration round-trip | head to base to head; the 0002 columns appear and disappear one step back |
+| PR #4 CI | `contract-check`, `frontend`, `backend`, `security`, `docker-smoke` all pass |
+
+The first push failed `backend` in CI: the workflow runs `mypy app tests`, while the
+local check had been `mypy --strict app` only, so the new test helpers had never been
+type-checked. Fixed in `9509a6b`, and the local command now matches CI exactly.
 
 Red-team cases covered by tests: spoofed score, spoofed rank, spoofed turn count,
 impossible clear time, a duration longer than the server measured, Doom before four
