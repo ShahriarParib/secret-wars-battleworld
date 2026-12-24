@@ -36,6 +36,15 @@ SYNERGY_COUNT = 5
 TRIAL_COUNT = 4
 RELIC_COUNT = 8
 
+# Combat gauges. The engine reads these; nothing about them may be hardcoded in
+# TypeScript, so a typo here has to fail before it reaches the engine.
+CTB_THRESHOLD = 1000
+RAGE_MIN = 0
+RAGE_MAX = 100
+SYNERGY_MIN = 0
+SYNERGY_MAX = 200
+ABILITY_SLOTS = ("basic", "skill", "ult")
+
 
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -145,6 +154,67 @@ def check_doom(rules: dict[str, Any]) -> list[str]:
     return errors
 
 
+def check_combat(rules: dict[str, Any]) -> list[str]:
+    """Validate the combat section the engine reads its gauges from."""
+    errors: list[str] = []
+    combat = rules["combat"]
+
+    if combat["turn_queue"]["ctb_threshold"] != CTB_THRESHOLD:
+        errors.append(
+            f"combat.turn_queue.ctb_threshold must be {CTB_THRESHOLD}, "
+            f"got {combat['turn_queue']['ctb_threshold']}"
+        )
+
+    rage = combat["rage"]
+    if (rage["min"], rage["max"]) != (RAGE_MIN, RAGE_MAX):
+        errors.append(f"combat.rage range must be {RAGE_MIN}..{RAGE_MAX}, got {rage}")
+    if rage["gain_per_hit"] > rage["max"]:
+        errors.append("combat.rage.gain_per_hit must not exceed combat.rage.max")
+    if rage["gain_per_ally_down"] > rage["max"]:
+        errors.append("combat.rage.gain_per_ally_down must not exceed combat.rage.max")
+
+    attack = combat["villain_attack"]
+    if attack["baron_target"] not in ("single", "all"):
+        errors.append(
+            f"combat.villain_attack.baron_target must be single or all, "
+            f"got {attack['baron_target']}"
+        )
+
+    synergy = combat["synergy"]
+    if (synergy["min"], synergy["max"]) != (SYNERGY_MIN, SYNERGY_MAX):
+        errors.append(
+            f"combat.synergy range must be {SYNERGY_MIN}..{SYNERGY_MAX}, got {synergy}"
+        )
+    if sorted(synergy["gain_by_slot"]) != sorted(ABILITY_SLOTS):
+        errors.append(
+            f"combat.synergy.gain_by_slot must cover exactly {list(ABILITY_SLOTS)}, "
+            f"got {sorted(synergy['gain_by_slot'])}"
+        )
+
+    team_up = combat["team_up"]
+    if team_up["requires_full_gauge"] and team_up["gauge_cost"] != synergy["max"]:
+        errors.append(
+            "combat.team_up.gauge_cost must equal combat.synergy.max when a full "
+            f"gauge is required, got {team_up['gauge_cost']}"
+        )
+
+    # The countdown must point at a move that actually exists on Doom's final
+    # phase, or the engine would announce a move it can never resolve.
+    collapse = combat["beyonder_collapse"]
+    doom = next((v for v in rules["villains"] if v["id"] == DOOM_ID), None)
+    if doom is None:
+        errors.append(f"{DOOM_ID} is missing")
+    else:
+        final_moves = {move["id"] for move in doom["phases"][-1]["moves"]}
+        if collapse["move_id"] not in final_moves:
+            errors.append(
+                f"combat.beyonder_collapse.move_id {collapse['move_id']!r} is not a "
+                f"move on Doom's final phase ({sorted(final_moves)})"
+            )
+
+    return errors
+
+
 def check_scoring(rules: dict[str, Any]) -> list[str]:
     errors: list[str] = []
 
@@ -183,6 +253,7 @@ def main() -> int:
         *check_heroes(rules),
         *check_counts(rules),
         *check_doom(rules),
+        *check_combat(rules),
         *check_scoring(rules),
     ]
 

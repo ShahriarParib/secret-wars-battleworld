@@ -21,6 +21,53 @@
     "break_mult_pct": 125,
     "assist_mult_pct": 75
   },
+  "combat": {
+    "turn_queue": {
+      "ctb_threshold": 1000,
+      "note": "Each combatant holds a charge time gauge. A tick adds spd to it; at or above ctb_threshold the combatant acts and the threshold is subtracted, so no charge is lost. Ties resolve by actor index, ascending, so the queue is fully deterministic."
+    },
+    "armor_break": {
+      "stagger_turns": 1,
+      "pips_reset_on_break": true,
+      "delay_collapse_on_break": 1,
+      "note": "Abilities add break_pips to the target's armor. At or above the target's break_pips the armor shatters: the target is Broken for the rest of the current turn plus stagger_turns of its own turns, and its pips reset to 0. A Broken target takes break_mult_pct damage."
+    },
+    "villain_attack": {
+      "baron_power_pct": 100,
+      "baron_target": "single",
+      "note": "Barons have no move list: they strike one hero at baron_power_pct. Doom uses its per-phase moves instead, each with its own power_pct."
+    },
+    "rage": {
+      "min": 0,
+      "max": 100,
+      "gain_per_hit": 5,
+      "gain_per_ally_down": 25,
+      "note": "A villain's Rage rises each time it is struck and each time a hero falls. It never exceeds max; reaching max triggers Overload."
+    },
+    "overload": {
+      "power_pct": 150,
+      "turns": 2,
+      "resets_rage": true,
+      "note": "At max Rage the villain Overloads: its outgoing damage is multiplied by power_pct for turns of its own turns. Rage returns to min when the Overload ends."
+    },
+    "synergy": {
+      "min": 0,
+      "max": 200,
+      "gain_by_slot": { "basic": 10, "skill": 15, "ult": 25 },
+      "note": "The party's shared Synergy gauge. Each hero ability adds its slot's gain, clamped to max."
+    },
+    "team_up": {
+      "requires_full_gauge": true,
+      "gauge_cost": 200,
+      "free_interrupt": true,
+      "note": "A Team-Up may be fired at full Synergy without consuming the acting hero's turn: it is a free interrupt that resolves immediately and leaves the turn queue untouched."
+    },
+    "beyonder_collapse": {
+      "move_id": "beyonder_collapse",
+      "countdown_turns": 3,
+      "note": "In Doom's final phase this move is announced and counts down by one on each of Doom's turns. At 0 it resolves. The countdown is stated in the announcement so the player can race it; breaking Doom's armor adds combat.armor_break.delay_collapse_on_break turns."
+    }
+  },
   "heroes": [
     {
       "id": "iron_man_mk85",

@@ -128,3 +128,54 @@ were run by hand and are recorded as such, not as a `review` run.
 - No browser screenshot verification. This slice ships no UI change, and the
   browser tool is unavailable in this workspace.
 - `review` was not run (see above).
+
+---
+
+## Slice 03 — deterministic engine core and canvas viewport
+
+Branch: `feat/03-engine-core-canvas`, cut from `dev` after PR #2 was
+squash-merged (`8d33c2f`).
+
+### Skills run
+
+None. `review` is required by `puku.md` §8 before opening a PR, and its skill
+file was still outside this workspace, so it has **not** been executed for this
+slice. The checks below were run by hand and are recorded as such.
+
+### What landed
+
+| Path | Contents |
+| --- | --- |
+| `contracts/game_rules.v1.json` | New closed `combat` object: CTB threshold, Armor Break / Stagger, Rage, Overload, Synergy, Team-Up, `BEYONDER COLLAPSE` countdown, baron attack |
+| `contracts/game_rules.schema.json` | Schema entries for every new combat field, objects still closed |
+| `scripts/contract_check.py` | Invariants for the combat object |
+| `frontend/src/engine/prng.ts` | Immutable Mulberry32 via `Math.imul`, uint32/float, bounded helpers |
+| `frontend/src/engine/rules.ts` | Typed contract, runtime parse and cross-reference validation, Doomstadt gate helpers |
+| `frontend/src/engine/combatEngine.ts` | Formulas, fight state and events, CTB queue, actions, gauges, Doom phases, collapse, scoring |
+| `frontend/src/engine/replayRecorder.ts` | Deterministic recorder and runner, compact single-line encoding, FNV-1a digest |
+| `frontend/src/engine/stateMachine.ts` | `TITLE` to `LEADERBOARD` machine with the Doomstadt gate |
+| `frontend/src/engine/canvasViewport.ts` | DPR-aware letterboxed 1280x720 viewport and fixed 1/60 s loop with `dt <= 0.05` |
+| `frontend/src/engine/tests/engine.test.ts` | 130 tests |
+| `.puku/` | `skills/battleworld-balance`, `skills/pr-gate`, `agents/release-qa.md`, `prompts/ship-pr.md`, `prompts/verify-ui.md` |
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
+| Parity regeneration | byte-identical to the committed `parity_vectors.json` |
+| Engine purity scan (as CI runs it) | clean; zero matches for the forbidden patterns |
+| `npm run lint` | clean at `--max-warnings 0` |
+| `npm run typecheck` | clean under `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` |
+| `npm run test:ci` | 137 passed across 3 files; 97.82% statements, 93.65% branches, 100% functions |
+| `npm run build` | clean; 32 modules, one bundle |
+| Backend (unchanged by this slice) | ruff clean, mypy clean in 41 source files, 99 tests passed |
+| Engine tests | every one of the 20 parity vectors, strict four-Baron Doomstadt lock, replay determinism |
+
+### Not done
+
+- No browser screenshot verification. This slice ships no UI change — the canvas
+  module is engine code with an injected canvas and frame clock, not a mounted
+  screen — and the browser tool is unavailable in this workspace.
+- `review` was not run (see above).
+- No backend match-submission or leaderboard endpoint. Those belong to slice 04.
