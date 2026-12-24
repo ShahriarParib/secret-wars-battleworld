@@ -51,14 +51,16 @@ services:
 
   migrate:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      # Repository root, so the gameplay contract is baked into the image
+      # instead of being bind-mounted from the host.
+      context: .
+      dockerfile: backend/Dockerfile
     image: swb-api:local
     command: ["alembic", "upgrade", "head"]
     environment:
-      SWB_ENVIRONMENT: ${SWB_ENVIRONMENT:-development}
-      SWB_LOG_LEVEL: ${SWB_LOG_LEVEL:-INFO}
-      SWB_DATABASE_URL: ${SWB_DATABASE_URL:?SWB_DATABASE_URL is required}
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,17 +74,17 @@ services:
 
   api:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     image: swb-api:local
     restart: unless-stopped
     environment:
-      SWB_ENVIRONMENT: ${SWB_ENVIRONMENT:-development}
-      SWB_LOG_LEVEL: ${SWB_LOG_LEVEL:-INFO}
-      SWB_DATABASE_URL: ${SWB_DATABASE_URL:?SWB_DATABASE_URL is required}
-      SWB_REDIS_URL: ${SWB_REDIS_URL:?SWB_REDIS_URL is required}
-      SWB_SCORE_SIGNING_SECRET: ${SWB_SCORE_SIGNING_SECRET:?SWB_SCORE_SIGNING_SECRET is required}
-      SWB_CORS_ORIGINS: ${SWB_CORS_ORIGINS:-}
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      MATCH_SIGNING_SECRET: ${MATCH_SIGNING_SECRET:?MATCH_SIGNING_SECRET is required}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -99,7 +101,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/healthz', timeout=2).status == 200 else 1)",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)",
         ]
       interval: 30s
       timeout: 3s

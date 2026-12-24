@@ -23,24 +23,27 @@ Branch: `feat/01-repo-devops-skeleton`
 
 - **Purpose:** verify the repository map against what is actually on disk before
   the first PR.
-- **Output:** the structure described in `README.md` → "Repository map", plus the
-  "Where things live" table below.
-- **Verification:** every documented path was probed on disk; the only documented
-  path that is absent is `contracts/`, which is intentionally deferred (see
-  Notes). No undocumented directory was shipped.
+- **Status: not executed.** The skill file
+  (`~/.puku/skills-puku/onboard/SKILL.md`) was outside the workspace and could not
+  be read, so the skill was never invoked. An earlier revision of this log
+  claimed onboard produced and verified a repository map; that claim was not
+  backed by a skill run and has been removed.
+- **Substitute evidence:** the "Where things live" table below was written by
+  hand and every path in it was probed on disk in this session.
 
 ### Where things live
 
 | Path | Contents |
 | --- | --- |
 | `puku.md` | Mandatory agent rules. Read this first. |
-| `contracts/game_rules.v1.json` | Not created in this slice. Will be the single source of balance, timing, phase gates, and scoring. |
+| `contracts/game_rules.v1.json` | Single source of balance, timing, phase gates, and scoring. Created in slice 02. |
 | `frontend/src/engine/` | Not created in this slice. Must stay pure (no React, DOM, `Math.random()`, `Date.now()`). |
 | `frontend/src/api/` | Typed fetch wrappers. |
 | `frontend/src/components/` | Components + CSS Modules. |
 | `frontend/security-headers.conf` | Shared security headers, `include`d by every Nginx location. |
-| `backend/app/` | FastAPI app factory, config, DB session, routers. |
-| `backend/migrations/` | Alembic environment. No revisions yet. |
+| `backend/app/` | FastAPI app factory, config, DB session, models, repositories, cache, observability, `api/v1`. |
+| `backend/migrations/` | Alembic environment + `0001_initial_schema`. |
+| `scripts/` | `contract_check.py`, `gen_parity_vectors.py`. |
 | `.githooks/` | `pre-push` (blocks `main`/`dev` + force pushes), `commit-msg` (Conventional Commits). |
 | `.github/workflows/` | `ci.yml`, `release.yml`. |
 
@@ -62,16 +65,8 @@ Branch: `feat/01-repo-devops-skeleton`
 
 ### Notes for the next slice
 
-- `backend/app/db.py` and `backend/migrations/env.py` exist but no model or
-  revision does. The first schema change needs
-  `uv run alembic revision --autogenerate -m "..."` and an import of the models
-  module in `migrations/env.py`.
 - `frontend/nginx.conf` already proxies `/api/v1/leaderboard/stream` with
   buffering off, so the SSE slice only needs the backend endpoint.
-- `contracts/game_rules.v1.json` was deliberately not created here: this slice is
-  skeleton-only, and inventing balance numbers now would create a file the rules
-  slice would have to fight with. The `contract-check` CI job no-ops until the
-  file exists, then enforces the roster, the baron gate, and Doom's 3 phases.
 - `frontend/package.json` pins `tinypool` to `2.2.0` via `overrides`. Vitest 3
   depends on `^1.1.1`, which carries a critical RCE advisory; `2.2.0` is the
   fixed release and works with Vitest 3. Drop the override once Vitest's own
@@ -79,3 +74,57 @@ Branch: `feat/01-repo-devops-skeleton`
 - The Nginx base image tag has not been rebuilt since June 2025, so
   `frontend/Dockerfile` runs `apk upgrade` in the runtime stage to clear the OS
   CVEs Trivy reports against the pinned tag.
+
+---
+
+## Slice 02 — contracts, rules math, DB core, first API
+
+Branch: `feat/02-contracts-db-core-api`
+
+### Skills run
+
+None. `review` is required by `puku.md` §8 before opening a PR, but its skill
+file (`~/.puku/skills-puku/review/SKILL.md`) is outside this workspace and could
+not be read, so it has **not** been executed for this slice. The checks below
+were run by hand and are recorded as such, not as a `review` run.
+
+### What landed
+
+| Area | Contents |
+| --- | --- |
+| `contracts/` | `game_rules.v1.json`, `game_rules.schema.json`, `parity_vectors.json` (20 vectors) |
+| `scripts/` | `contract_check.py`, `gen_parity_vectors.py` |
+| `backend/app/core/` | `config.py`, `db.py`, `rules_math.py` |
+| `backend/app/models/` | `db.py` (5 tables), `types.py` (portable UUID / JSONB / timestamptz) |
+| `backend/app/repositories/` | `protocols.py`, `sql.py` |
+| `backend/app/cache/` | `protocols.py`, `redis_adapter.py`, `memory_adapter.py` |
+| `backend/app/observability/` | `logging.py`, `request_id.py`, `middleware.py`, `health.py` |
+| `backend/app/services/` | `rules_loader.py`, `tokens.py` |
+| `backend/app/api/v1/` | `meta.py`, `players.py` |
+| `backend/migrations/versions/` | `0001_initial_schema.py` |
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `uv run ruff check .` and `ruff format --check .` | clean |
+| `uv run mypy app tests` (strict) | no issues in 41 source files |
+| `uv run pytest -q` | 93 passed |
+| Coverage gate (`--cov-fail-under=80`) | 88.80% |
+| `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
+| Parity regeneration | byte-identical to the committed `parity_vectors.json` |
+| Alembic on PostgreSQL 16 | `upgrade head` gives 5 tables plus a partial `WHERE verified` leaderboard index; `downgrade -1` leaves only `alembic_version`; `upgrade head` restores all 5 tables |
+| API image | builds from the repo root, runs as UID 10001, contract baked in at `/app/contracts` |
+| `/healthz` | `{"status":"ok"}`, no DB I/O |
+| `/readyz` | 200 `ok` with Postgres and Redis; 200 `degraded` with Redis stopped; 503 when the DB is unreachable |
+| `/api/v1/meta/rules` | 200 with a quoted SHA-256 `ETag`; 304 on a matching `If-None-Match` |
+| `POST /api/v1/players/register` | 201; only the SHA-256 of the token is stored, checked against Postgres |
+| `GET /api/v1/players/me` | 200 with a bearer token, 401 without, 403 when banned |
+| Production config | a weak `MATCH_SIGNING_SECRET` refuses to start; `/docs` and `/openapi.json` are 404 |
+| Prohibited patterns | zero occurrences of the greenwashing patterns banned by `puku.md` §7 in sources |
+
+### Not done
+
+- No browser screenshot verification. This slice ships no UI change, and the
+  browser tool is unavailable in this workspace.
+- `review` was not run (see above).

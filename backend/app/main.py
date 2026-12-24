@@ -1,61 +1,111 @@
 """FastAPI application factory.
 
-Note: schema creation is never performed at startup. Database migrations are
-applied exclusively by Alembic (see the ``migrate`` one-shot compose service).
+Schema creation is never performed at startup: Alembic owns it, applied by the
+one-shot ``migrate`` compose service.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
-from prometheus_client import make_asgi_app
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-from app.config import get_settings
-from app.logging_config import configure_logging
-from app.routers import api_router, health
+from app.api import api_router
+from app.cache import CacheAdapter, MemoryCacheAdapter, RedisCacheAdapter
+from app.core.config import Settings, get_settings
+from app.core.db import build_engine, build_session_factory
+from app.observability.health import router as health_router
+from app.observability.logging import configure_logging
+from app.observability.middleware import (
+    RequestIdMiddleware,
+    metrics_response,
+    request_id_from_scope,
+)
+from app.observability.request_id import REQUEST_ID_HEADER
+
+logger = logging.getLogger(__name__)
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and return the configured FastAPI application."""
-    settings = get_settings()
-    configure_logging(settings.log_level)
+    config = settings if settings is not None else get_settings()
+    configure_logging(config.log_level)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        # Startup/shutdown hooks. Do NOT call Base.metadata.create_all() here;
-        # Alembic owns the schema.
-        yield
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        cache: CacheAdapter
+        if config.app_env == "test":
+            cache = MemoryCacheAdapter()
+        else:
+            cache = RedisCacheAdapter.from_url(config.redis_url.get_secret_value())
+
+        # The engine is built from this app's settings, not the process cache, so
+        # an app constructed with explicit settings never borrows another URL.
+        engine = build_engine(config.database_url.get_secret_value())
+        application.state.cache = cache
+        application.state.session_factory = build_session_factory(engine)
+        try:
+            yield
+        finally:
+            await cache.close()
+            await engine.dispose()
 
     application = FastAPI(
         title="Secret Wars: Battleworld API",
-        version="0.1.0",
-        docs_url=None if settings.is_production else "/docs",
+        version="0.2.0",
+        docs_url=None if config.is_production else "/docs",
         redoc_url=None,
-        openapi_url=None if settings.is_production else "/openapi.json",
+        openapi_url=None if config.is_production else "/openapi.json",
         lifespan=lifespan,
     )
 
-    origins = settings.cors_origin_list
+    application.add_middleware(RequestIdMiddleware)
+
+    origins = config.cors_origin_list
     if origins:
         application.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
             allow_credentials=True,
             allow_methods=["GET", "POST"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+            expose_headers=["X-Request-ID", "ETag"],
         )
 
-    application.include_router(api_router, prefix=settings.api_prefix)
+    application.include_router(api_router, prefix=config.api_prefix)
+    # Probes live at the root so container health checks need no API version.
+    application.include_router(health_router)
 
-    # Unprefixed alias so container health checks and probes can hit a stable
-    # path without knowing the API version.
-    application.include_router(health.router, tags=["health"])
+    @application.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        """Prometheus exposition. Denied at the Nginx edge; internal only."""
+        return metrics_response()
 
-    # Internal-only metrics. The Nginx edge denies /metrics to the public.
-    application.mount("/metrics", make_asgi_app())
+    @application.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        """Return a JSON 500 that still carries the request id.
+
+        The body is deliberately opaque: no exception type or message reaches the
+        client. The middleware's ContextVar is already reset by the time this
+        runs, so the id is read from the ASGI scope instead.
+        """
+        # Outside the ``except`` block the traceback is no longer active, so it
+        # has to be passed explicitly.
+        logger.error("unhandled error", exc_info=exc, extra={"path": request.url.path})
+        headers: dict[str, str] = {}
+        request_id = request_id_from_scope(request.scope)
+        if request_id is not None:
+            headers[REQUEST_ID_HEADER] = request_id
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal Server Error"},
+            headers=headers,
+        )
 
     return application
 

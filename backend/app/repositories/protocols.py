@@ -1,0 +1,89 @@
+"""Repository Protocols.
+
+The API layer depends on these interfaces, never on SQLAlchemy directly, so the
+persistence backend can be swapped and the service layer can be unit-tested with
+in-memory fakes.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
+
+from app.models.db import Match, MatchReplay, Player, PlayerProgression
+
+
+@runtime_checkable
+class PlayerRepository(Protocol):
+    """Read/write access to players."""
+
+    async def create(self, *, display_name: str, token_sha256: str) -> Player:
+        """Insert a player and return it."""
+        ...
+
+    async def get_by_id(self, player_id: uuid.UUID) -> Player | None:
+        """Return the player, or None."""
+        ...
+
+    async def get_by_token_sha256(self, token_sha256: str) -> Player | None:
+        """Return the player matching a hashed token, or None."""
+        ...
+
+    async def touch_last_seen(self, player_id: uuid.UUID, *, now: datetime) -> None:
+        """Record that the player was seen."""
+        ...
+
+
+@runtime_checkable
+class MatchRepository(Protocol):
+    """Read/write access to matches and their replays."""
+
+    async def create(
+        self,
+        *,
+        player_id: uuid.UUID,
+        villain_id: str,
+        hero_ids: list[str],
+        difficulty_id: str,
+        score: int,
+        rank: str,
+        turns_taken: int,
+        clear_ms: int,
+        verified: bool,
+        signature: str,
+    ) -> Match:
+        """Insert a match and return it."""
+        ...
+
+    async def attach_replay(
+        self,
+        *,
+        match_id: uuid.UUID,
+        engine_version: str,
+        seed: int,
+        payload: dict[str, Any],
+    ) -> MatchReplay:
+        """Store the replay for a match."""
+        ...
+
+    async def get_by_id(self, match_id: uuid.UUID) -> Match | None:
+        """Return the match, or None."""
+        ...
+
+    async def leaderboard(self, *, villain_id: str, difficulty_id: str, limit: int) -> list[Match]:
+        """Return the top verified matches for a villain and difficulty."""
+        ...
+
+
+@runtime_checkable
+class ProgressionRepository(Protocol):
+    """Read/write access to per-player progression."""
+
+    async def get_or_create(self, player_id: uuid.UUID) -> PlayerProgression:
+        """Return the player's progression row, creating an empty one if needed."""
+        ...
+
+    async def save(self, progression: PlayerProgression) -> PlayerProgression:
+        """Persist changes to a progression row."""
+        ...

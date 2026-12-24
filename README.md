@@ -13,9 +13,10 @@ God Emperor Doom.
 
 ## Status
 
-Slice 01 — repository and DevOps skeleton. There is **no gameplay yet**: this
-slice delivers the build, lint, test, container, and CI plumbing that every
-later slice lands on.
+Slice 02 — contracts, deterministic rules math, persistence core, and the first
+API endpoints. There is **no playable UI yet**: the gameplay engine and screens
+land in later slices, and `main` stays unchanged until a playable UI milestone
+has passed screenshot verification.
 
 ## Roster
 
@@ -29,7 +30,7 @@ Emperor Doom (3 phases). Doomstadt stays sealed until all four Barons fall.
 ```
 .
 ├── puku.md                      mandatory agent rules — read first
-├── contracts/                   (future) game_rules.v1.json — single rules source
+├── contracts/                   game_rules.v1.json + schema + parity_vectors.json
 ├── frontend/                    Vite 6 + React 19 + TypeScript 5 strict
 │   ├── src/api/                 typed fetch wrappers
 │   ├── src/components/          components + CSS Modules
@@ -37,10 +38,11 @@ Emperor Doom (3 phases). Doomstadt stays sealed until all four Barons fall.
 │   ├── nginx.conf               gzip, security headers, /api proxy, SSE unbuffered
 │   └── Dockerfile               node:22-alpine build -> nginx-unprivileged runtime
 ├── backend/                     Python 3.12 + FastAPI + SQLAlchemy 2.0 async
-│   ├── app/                     config, db, logging, routers, app factory
-│   ├── migrations/              Alembic environment (no revisions yet)
-│   ├── tests/                   pytest suite
+│   ├── app/                     config, db, models, repositories, cache, observability, api/v1
+│   ├── migrations/              Alembic environment + 0001_initial_schema
+│   ├── tests/                   pytest suite (SQLite, no containers required)
 │   └── Dockerfile               uv builder -> python:3.12-slim, UID 10001
+├── scripts/                     contract_check.py, gen_parity_vectors.py
 ├── monitoring/prometheus.yml    scrape config for the optional profile
 ├── .githooks/                   pre-push + commit-msg
 ├── .github/                     CI, release, Dependabot, PR template
@@ -76,9 +78,12 @@ brings up `api` and `web`. Verify:
 
 ```bash
 curl http://localhost:8080/                  # the app shell
-curl http://localhost:8080/api/v1/healthz    # {"status":"ok"}
+curl http://localhost:8080/api/v1/meta/rules # the full gameplay contract
 curl -i http://localhost:8080/metrics        # 403 — internal only
 ```
+
+The API serves its own probes at the root: `GET /healthz` (no I/O) and
+`GET /readyz` (503 when Postgres is down, `degraded` when only Redis is).
 
 Optional monitoring:
 
@@ -102,6 +107,8 @@ The Vite dev server proxies `/api` to `http://localhost:8000`.
 | `make lint` | ESLint (flat config, zero warnings) and Ruff lint + format |
 | `make typecheck` | `tsc --build` strict, `mypy --strict` |
 | `make test` | Vitest and pytest, both with 80% coverage floors |
+| `make contract-check` | Contract validates against its schema and invariants |
+| `make parity` | Parity vectors regenerate byte-identically from the reference math |
 | `make build` | Vite production bundle, backend byte-compile |
 | `make docker-build` | Both images build |
 
@@ -120,8 +127,8 @@ enforces this and also blocks force pushes. Conventional Commits are enforced by
   network.
 - `backend` never calls `create_all()`; Alembic owns the schema.
 - No `.env` is ever committed; only `.env.example`.
-- All balance stats, cooldowns, phase gates, timing windows, and scoring will
-  live only in `contracts/game_rules.v1.json`.
+- All balance stats, cooldowns, phase gates, timing windows, and scoring live
+  only in `contracts/game_rules.v1.json`. `contract-check` fails CI on drift.
 
 ## Licence
 

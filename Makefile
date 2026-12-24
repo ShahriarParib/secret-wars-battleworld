@@ -10,6 +10,7 @@ BACKEND  := backend
 COMPOSE  := docker compose
 
 .PHONY: help install hooks lint lint-frontend lint-backend format typecheck test \
+        contract-check parity \
         test-frontend test-backend build build-frontend build-backend \
         docker-build up down logs ps migrate clean
 
@@ -52,6 +53,13 @@ test-frontend: ## Vitest with coverage thresholds
 
 test-backend: ## Pytest with coverage threshold
 	cd $(BACKEND) && uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=80
+
+contract-check: ## Validate contracts/game_rules.v1.json against its schema
+	cd $(BACKEND) && uv run python ../scripts/contract_check.py
+
+parity: ## Regenerate parity vectors and fail on drift
+	cd $(BACKEND) && uv run python ../scripts/gen_parity_vectors.py
+	git diff --exit-code -- contracts/parity_vectors.json
 
 ## --- Build -----------------------------------------------------------------
 
