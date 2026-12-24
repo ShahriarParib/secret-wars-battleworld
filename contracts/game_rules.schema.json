@@ -1,0 +1,465 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://secret-wars-battleworld.local/contracts/game_rules.schema.json",
+  "title": "Secret Wars: Battleworld — game rules v1",
+  "description": "Single source of truth for balance stats, cooldowns, phase gates, timing windows and scoring. No code may duplicate these numbers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "game",
+    "formulas",
+    "constants",
+    "heroes",
+    "synergies",
+    "trials",
+    "villains",
+    "relics",
+    "gates",
+    "difficulty",
+    "scoring"
+  ],
+  "$defs": {
+    "positiveInt": { "type": "integer", "minimum": 1 },
+    "nonNegativeInt": { "type": "integer", "minimum": 0 },
+    "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "target": { "type": "string", "enum": ["single", "all"] },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "tech",
+          "armor",
+          "ranged",
+          "tactician",
+          "shield",
+          "melee",
+          "asgardian",
+          "storm",
+          "mystic",
+          "support"
+        ]
+      }
+    },
+    "statBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hp", "atk", "def", "spd", "crit"],
+      "properties": {
+        "hp": { "$ref": "#/$defs/positiveInt" },
+        "atk": { "$ref": "#/$defs/positiveInt" },
+        "def": { "$ref": "#/$defs/nonNegativeInt" },
+        "spd": { "$ref": "#/$defs/positiveInt" },
+        "crit": { "$ref": "#/$defs/percent" }
+      }
+    },
+    "tier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "hp", "atk", "def", "spd", "crit"],
+      "properties": {
+        "tier": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "hp": { "$ref": "#/$defs/positiveInt" },
+        "atk": { "$ref": "#/$defs/positiveInt" },
+        "def": { "$ref": "#/$defs/nonNegativeInt" },
+        "spd": { "$ref": "#/$defs/positiveInt" },
+        "crit": { "$ref": "#/$defs/percent" }
+      }
+    },
+    "ability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "power_pct",
+        "cooldown_turns",
+        "energy_cost",
+        "energy_gain",
+        "break_pips",
+        "target"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "power_pct": { "$ref": "#/$defs/nonNegativeInt" },
+        "cooldown_turns": { "$ref": "#/$defs/nonNegativeInt" },
+        "energy_cost": { "$ref": "#/$defs/nonNegativeInt" },
+        "energy_gain": { "$ref": "#/$defs/nonNegativeInt" },
+        "break_pips": { "$ref": "#/$defs/nonNegativeInt" },
+        "target": { "$ref": "#/$defs/target" },
+        "shield_hp": { "$ref": "#/$defs/nonNegativeInt" },
+        "heal_hp": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "kit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["basic", "skill", "ult"],
+      "properties": {
+        "basic": { "$ref": "#/$defs/ability" },
+        "skill": { "$ref": "#/$defs/ability" },
+        "ult": { "$ref": "#/$defs/ability" }
+      }
+    },
+    "perk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "crit_bonus_vs_broken": { "$ref": "#/$defs/percent" },
+        "reflect_pct": { "$ref": "#/$defs/percent" },
+        "reflect_cap": { "$ref": "#/$defs/positiveInt" },
+        "extra_break_pips": { "$ref": "#/$defs/nonNegativeInt" },
+        "heal_break_guard_pips": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "hero": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "title", "tags", "tiers", "kit", "s_rank_perk"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "tags": { "$ref": "#/$defs/tags" },
+        "tiers": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/tier" }
+        },
+        "kit": { "$ref": "#/$defs/kit" },
+        "s_rank_perk": { "$ref": "#/$defs/perk" }
+      }
+    },
+    "synergy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "heroes", "description", "energy_cost", "cooldown_turns"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "alt_name": { "type": "string", "minLength": 1 },
+        "heroes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "power_pct": { "$ref": "#/$defs/nonNegativeInt" },
+        "break_pips": { "$ref": "#/$defs/nonNegativeInt" },
+        "shield_hp": { "$ref": "#/$defs/nonNegativeInt" },
+        "reflect_pct": { "$ref": "#/$defs/percent" },
+        "reflect_cap": { "$ref": "#/$defs/positiveInt" },
+        "energy_cost": { "$ref": "#/$defs/nonNegativeInt" },
+        "cooldown_turns": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "trial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "hero_id", "par_turns", "min_clear_ms", "rank_cutoffs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "hero_id": { "$ref": "#/$defs/id" },
+        "par_turns": { "$ref": "#/$defs/positiveInt" },
+        "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
+        "rank_cutoffs": { "$ref": "#/$defs/rankCutoffs" }
+      }
+    },
+    "rankCutoffs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["S", "A", "B", "C"],
+      "properties": {
+        "S": { "$ref": "#/$defs/nonNegativeInt" },
+        "A": { "$ref": "#/$defs/nonNegativeInt" },
+        "B": { "$ref": "#/$defs/nonNegativeInt" },
+        "C": { "type": "integer", "const": 0 }
+      }
+    },
+    "villainMove": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "power_pct", "target"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "power_pct": { "$ref": "#/$defs/nonNegativeInt" },
+        "target": { "$ref": "#/$defs/target" },
+        "unblockable": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 1 }
+      }
+    },
+    "doomPhase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "hp",
+        "atk",
+        "def",
+        "spd",
+        "crit",
+        "break_pips",
+        "weaknesses",
+        "moves"
+      ],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "name": { "type": "string", "minLength": 1 },
+        "hp": { "$ref": "#/$defs/positiveInt" },
+        "atk": { "$ref": "#/$defs/positiveInt" },
+        "def": { "$ref": "#/$defs/nonNegativeInt" },
+        "spd": { "$ref": "#/$defs/positiveInt" },
+        "crit": { "$ref": "#/$defs/percent" },
+        "break_pips": { "$ref": "#/$defs/positiveInt" },
+        "weaknesses": { "$ref": "#/$defs/tags" },
+        "moves": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/villainMove" }
+        }
+      }
+    },
+    "baron": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "baron",
+        "hp",
+        "atk",
+        "def",
+        "spd",
+        "crit",
+        "break_pips",
+        "weaknesses",
+        "score_value",
+        "par_turns",
+        "min_clear_ms",
+        "relics"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "baron": { "type": "boolean", "const": true },
+        "hp": { "$ref": "#/$defs/positiveInt" },
+        "atk": { "$ref": "#/$defs/positiveInt" },
+        "def": { "$ref": "#/$defs/nonNegativeInt" },
+        "spd": { "$ref": "#/$defs/positiveInt" },
+        "crit": { "$ref": "#/$defs/percent" },
+        "break_pips": { "$ref": "#/$defs/positiveInt" },
+        "weaknesses": { "$ref": "#/$defs/tags" },
+        "score_value": { "$ref": "#/$defs/positiveInt" },
+        "par_turns": { "$ref": "#/$defs/positiveInt" },
+        "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
+        "relics": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        }
+      }
+    },
+    "doom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "baron", "hp", "score_value", "par_turns", "min_clear_ms", "phases"],
+      "properties": {
+        "id": { "type": "string", "const": "god_emperor_doom" },
+        "name": { "type": "string", "minLength": 1 },
+        "baron": { "type": "boolean", "const": false },
+        "hp": { "type": "integer", "const": 3900 },
+        "score_value": { "$ref": "#/$defs/positiveInt" },
+        "par_turns": { "$ref": "#/$defs/positiveInt" },
+        "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
+        "phases": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/doomPhase" }
+        }
+      }
+    },
+    "relic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "baron_id", "bonus"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "baron_id": { "$ref": "#/$defs/id" },
+        "bonus": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "hp": { "$ref": "#/$defs/positiveInt" },
+            "atk": { "$ref": "#/$defs/positiveInt" },
+            "def": { "$ref": "#/$defs/positiveInt" },
+            "spd": { "$ref": "#/$defs/positiveInt" },
+            "crit": { "$ref": "#/$defs/positiveInt" }
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "contract_version": { "type": "string", "const": "1.0.0" },
+    "game": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "tick_rate_hz", "max_heroes_per_run", "energy_max", "energy_start"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "tick_rate_hz": { "$ref": "#/$defs/positiveInt" },
+        "max_heroes_per_run": { "type": "integer", "const": 4 },
+        "energy_max": { "$ref": "#/$defs/positiveInt" },
+        "energy_start": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "formulas": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 },
+      "required": ["calc_damage", "calc_incoming_damage", "cap_reflect", "turn_bonus", "scoring"]
+    },
+    "constants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["crit_mult_pct", "break_mult_pct", "assist_mult_pct"],
+      "properties": {
+        "crit_mult_pct": { "$ref": "#/$defs/positiveInt" },
+        "break_mult_pct": { "$ref": "#/$defs/positiveInt" },
+        "assist_mult_pct": { "$ref": "#/$defs/percent" }
+      }
+    },
+    "heroes": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/hero" }
+    },
+    "synergies": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": { "$ref": "#/$defs/synergy" }
+    },
+    "trials": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/trial" }
+    },
+    "villains": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "oneOf": [{ "$ref": "#/$defs/baron" }, { "$ref": "#/$defs/doom" }]
+      }
+    },
+    "relics": {
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/relic" }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doomstadt", "doom_phase_transition"],
+      "properties": {
+        "doomstadt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requires_all_barons_defeated", "baron_ids", "locked_message"],
+          "properties": {
+            "requires_all_barons_defeated": { "type": "boolean", "const": true },
+            "baron_ids": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/id" }
+            },
+            "locked_message": { "type": "string", "minLength": 1 }
+          }
+        },
+        "doom_phase_transition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trigger", "transition_ms", "invulnerable_during_transition"],
+          "properties": {
+            "trigger": { "type": "string", "minLength": 1 },
+            "transition_ms": { "$ref": "#/$defs/positiveInt" },
+            "invulnerable_during_transition": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "difficulty": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "multiplier", "multiplier_pct"],
+        "properties": {
+          "id": { "type": "string", "enum": ["STANDARD", "HEROIC", "INCURSION"] },
+          "multiplier": { "type": "number", "exclusiveMinimum": 0 },
+          "multiplier_pct": { "$ref": "#/$defs/positiveInt" }
+        }
+      }
+    },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_points",
+        "points_per_turn_saved",
+        "par_bonus",
+        "no_damage_bonus",
+        "assist_mult_pct",
+        "rank_cutoffs",
+        "min_clear_ms"
+      ],
+      "properties": {
+        "base_points": { "$ref": "#/$defs/positiveInt" },
+        "points_per_turn_saved": { "$ref": "#/$defs/nonNegativeInt" },
+        "par_bonus": { "$ref": "#/$defs/nonNegativeInt" },
+        "no_damage_bonus": { "$ref": "#/$defs/nonNegativeInt" },
+        "assist_mult_pct": { "$ref": "#/$defs/percent" },
+        "rank_cutoffs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["S+", "S", "A", "B", "C"],
+          "properties": {
+            "S+": { "type": "integer", "const": 20000 },
+            "S": { "type": "integer", "const": 15000 },
+            "A": { "type": "integer", "const": 11500 },
+            "B": { "type": "integer", "const": 8000 },
+            "C": { "type": "integer", "const": 0 }
+          }
+        },
+        "min_clear_ms": { "$ref": "#/$defs/positiveInt" }
+      }
+    }
+  }
+}

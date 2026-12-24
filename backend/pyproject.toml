@@ -18,6 +18,7 @@ dependencies = [
     "redis==8.2.1",
     "prometheus-client==0.27.0",
     "python-json-logger==4.2.0",
+    "jsonschema==4.23.0",
 ]
 
 [project.optional-dependencies]
@@ -94,7 +95,7 @@ mypy_path = "."
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "redis.*", "pythonjsonlogger.*"]
+module = ["asyncpg.*", "redis.*", "pythonjsonlogger.*", "jsonschema.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -116,4 +117,9 @@ exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",
     "raise NotImplementedError",
+]
+
+[dependency-groups]
+dev = [
+    "aiosqlite==0.21.0",
 ]

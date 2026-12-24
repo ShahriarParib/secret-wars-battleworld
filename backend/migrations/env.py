@@ -1,4 +1,8 @@
-"""Alembic environment (async engine)."""
+"""Alembic environment (async engine).
+
+``run_migrations_online`` honours an ``alembic`` ``sqlalchemy.url`` override so
+the migration round-trip test can drive the same revisions against SQLite.
+"""
 
 from __future__ import annotations
 
@@ -6,29 +10,29 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from app.config import get_settings
-from app.db import Base
+from app.core.config import get_settings
+from app.models import db as models  # importing attaches the tables to Base.metadata
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
-# Import the models module here once it exists so its tables attach to
-# Base.metadata and autogenerate can see them.
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option(
-    "sqlalchemy.url",
-    get_settings().database_url.get_secret_value(),
-)
+# A caller-supplied URL (set via config.set_main_option) wins, so tests can point
+# the same revisions at SQLite.
+if not config.get_main_option("sqlalchemy.url", None):
+    config.set_main_option(
+        "sqlalchemy.url",
+        get_settings().database_url.get_secret_value(),
+    )
 
-target_metadata = Base.metadata
+target_metadata = models.Base.metadata
 
 
 def run_migrations_offline() -> None:
-    """Emit SQL to stdout without a live database connection."""
+    """Emit SQL to stdout without a live connection."""
     context.configure(
         url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
@@ -49,6 +53,8 @@ def do_run_migrations(connection: Connection) -> None:
         target_metadata=target_metadata,
         compare_type=True,
         compare_server_default=True,
+        # Postgres-only constructs (partial indexes) must not break SQLite.
+        render_as_batch=connection.dialect.name == "sqlite",
     )
 
     with context.begin_transaction():

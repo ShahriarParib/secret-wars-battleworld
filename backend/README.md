@@ -1,31 +1,60 @@
 # Secret Wars: Battleworld — API
 
-FastAPI service for the Battleworld leaderboard and run validation.
+FastAPI service for Battleworld: contract metadata, player registration, and the
+persistence layer the leaderboard and run validation will build on.
 
 ## Stack
 
-Python 3.12 · FastAPI · Pydantic v2 · SQLAlchemy 2.0 (async) · PostgreSQL 16 · Alembic · uv
+Python 3.12 · FastAPI · Pydantic v2 · SQLAlchemy 2.0 (async) · PostgreSQL 16 ·
+Alembic · uv
 
 ## Layout
 
 ```
 app/
-  config.py           typed settings (SWB_* env vars, secrets masked)
-  db.py               async engine + session factory (no create_all)
-  logging_config.py   JSON logs to stdout
-  main.py             app factory
-  routers/health.py   GET /api/v1/healthz -> {"status":"ok"}
-migrations/           Alembic environment (no revisions yet)
-tests/                pytest suite
+  main.py                  application factory (lifespan cache + session factory)
+  core/
+    config.py              typed settings; rejects weak MATCH_SIGNING_SECRET in production
+    db.py                  async engine + session factory (never create_all)
+    rules_math.py          integer-only damage, scoring and Mulberry32 reference math
+  models/
+    db.py                  players, matches, match_replays, player_progression, telemetry_events
+    types.py               portable UUID / JSONB / timestamptz column types
+  repositories/
+    protocols.py           repository interfaces the API depends on
+    sql.py                 SQLAlchemy implementations (Postgres in prod, SQLite in tests)
+  cache/
+    protocols.py           minimal async cache interface
+    redis_adapter.py       Redis, degrades instead of raising
+    memory_adapter.py      in-process cache with a real TTL
+  observability/
+    logging.py             JSON logs to stdout
+    request_id.py          X-Request-ID ContextVar
+    middleware.py          request-id + Prometheus request metrics
+    health.py              GET /healthz (no I/O), GET /readyz (DB required)
+  services/
+    rules_loader.py        validates and caches contracts/game_rules.v1.json
+    tokens.py              one-time bearer tokens, SHA-256 hashed at rest
+  api/v1/
+    meta.py                GET /api/v1/meta/rules (+ ETag)
+    players.py             POST /api/v1/players/register, GET /api/v1/players/me
+migrations/                Alembic environment + 0001_initial_schema
+tests/                     pytest suite (SQLite, no containers needed)
 ```
 
 ## Local development
 
 ```bash
-uv sync --all-extras --dev
+uv sync --frozen --all-extras --dev
 uv run uvicorn app.main:app --reload --port 8000
-curl http://localhost:8000/api/v1/healthz     # {"status":"ok"}
+curl http://localhost:8000/healthz           # {"status":"ok"}
+curl http://localhost:8000/readyz            # {"status":"ok","database":"ok","cache":"ok"}
+curl http://localhost:8000/api/v1/meta/rules # the full contract
 ```
+
+Probes live at the root, not under `/api/v1`, so container health checks do not
+depend on the API version. `/readyz` returns 503 when the database is
+unreachable and `degraded` (200) when only Redis is down.
 
 ## Checks
 
@@ -34,16 +63,45 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy app tests
 uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=80
+uv run python ../scripts/contract_check.py
 ```
+
+`contract_check.py` validates the contract against its schema and its
+invariants (roster, tier shape, relic ownership, Doom's 3900 HP across three
+phases, rank cutoffs, difficulty multipliers). `../scripts/gen_parity_vectors.py`
+regenerates `contracts/parity_vectors.json`; the generated file is committed and
+CI fails if regeneration changes it.
 
 ## Migrations
 
 Alembic owns the schema. `create_all()` is never called at startup.
 
 ```bash
-uv run alembic revision --autogenerate -m "add initial tables"
+uv run alembic revision --autogenerate -m "describe the change"
 uv run alembic upgrade head
+uv run alembic downgrade -1
 ```
+
+Column types are portable, so the same revisions apply on PostgreSQL 16 and on
+`sqlite+aiosqlite` for unit tests. The leaderboard index is partial
+(`WHERE verified`) on Postgres and plain elsewhere.
+
+## Configuration
+
+Environment variables are the upper-cased setting names:
+
+| Variable | Notes |
+| --- | --- |
+| `APP_ENV` | `development` \| `staging` \| `production` \| `test` |
+| `LOG_LEVEL` | `DEBUG` … `CRITICAL` |
+| `DATABASE_URL` | async SQLAlchemy URL |
+| `REDIS_URL` | optional; an outage degrades, it never fails a request |
+| `MATCH_SIGNING_SECRET` | must be ≥ 32 chars and not a placeholder when `APP_ENV=production` |
+| `CORS_ORIGINS` | comma-separated |
+| `RULES_PATH` | defaults to `contracts/game_rules.v1.json`, resolved by walking up from the package |
+
+No balance or timing value is configured here. `min_clear_ms` and every other
+gameplay number are read from `contracts/game_rules.v1.json` at request time.
 
 ## Rules that apply here
 
