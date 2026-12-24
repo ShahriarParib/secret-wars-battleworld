@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Battleworld">
+  <rect width="64" height="64" rx="12" fill="#0b0f1a" />
+  <path d="M32 8 L52 20 L52 44 L32 56 L12 44 L12 20 Z" fill="none" stroke="#f5b942" stroke-width="4" />
+  <path d="M32 20 L42 26 L42 38 L32 44 L22 38 L22 26 Z" fill="#c0392b" />
+</svg>

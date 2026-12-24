@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1.7
+# Stage 1: build the Vite bundle.
+FROM node:22.24.0-alpine3.24 AS build
+
+WORKDIR /app
+
+# Install dependencies first so the layer caches on source-only changes.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+
+# Build-time public config only. Never put secrets in VITE_* variables.
+ARG VITE_API_BASE_URL=/api
+ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+
+RUN npm run build \
+    && npm prune --omit=dev
+
+# Stage 2: serve with an unprivileged Nginx (runs as UID 101 by default).
+FROM nginxinc/nginx-unprivileged:1.27.5-alpine3.21-slim AS runtime
+
+LABEL org.opencontainers.image.title="secret-wars-battleworld-web" \
+      org.opencontainers.image.description="Secret Wars: Battleworld frontend (non-commercial fan project)" \
+      org.opencontainers.image.licenses="UNLICENSED"
+
+# The pinned base tag has not been rebuilt since June 2025, so its Alpine
+# packages carry known HIGH/CRITICAL CVEs. Patch the OS layer here; the Nginx
+# binary itself is unaffected.
+USER root
+RUN apk upgrade --no-cache \
+    && rm -rf /var/cache/apk/*
+USER 101
+
+COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
+COPY --chown=101:101 security-headers.conf /etc/nginx/security-headers.conf
+COPY --from=build --chown=101:101 /app/dist /usr/share/nginx/html
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
+
+STOPSIGNAL SIGQUIT
+
+CMD ["nginx", "-g", "daemon off;"]
