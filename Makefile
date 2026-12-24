@@ -19,7 +19,7 @@ help: ## Show this help
 
 ## --- Setup -----------------------------------------------------------------
 
-install: ## Install frontend and backend dependencies
+install: hooks ## Install frontend and backend dependencies
 	cd $(FRONTEND) && npm ci
 	cd $(BACKEND) && uv sync --frozen --all-extras --dev
 

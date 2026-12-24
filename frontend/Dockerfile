@@ -5,7 +5,10 @@ FROM node:22.24.0-alpine3.24 AS build
 WORKDIR /app
 
 # Install dependencies first so the layer caches on source-only changes.
+# scripts/ must be present: npm runs the `prepare` lifecycle script during
+# `npm ci`, and it exits 0 here because the build context has no .git.
 COPY package.json package-lock.json ./
+COPY scripts/ ./scripts/
 RUN npm ci
 
 COPY . .
