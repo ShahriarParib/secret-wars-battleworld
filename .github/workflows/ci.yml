@@ -1,0 +1,328 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, "feat/**"]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  contract-check:
+    name: contract-check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Validate contracts/game_rules.v1.json
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          path = pathlib.Path("contracts/game_rules.v1.json")
+          if not path.exists():
+              print("::notice::contracts/game_rules.v1.json not present yet; nothing to validate.")
+              sys.exit(0)
+
+          data = json.loads(path.read_text(encoding="utf-8"))
+          errors: list[str] = []
+
+          if data.get("contract_version") != "1.0.0":
+              errors.append("contract_version must be '1.0.0'")
+
+          heroes = {h["id"] for h in data.get("heroes", [])}
+          expected_heroes = {
+              "iron_man_mk85",
+              "captain_america",
+              "thor_stormbreaker",
+              "doctor_strange",
+          }
+          if heroes != expected_heroes:
+              errors.append(f"hero roster must be exactly {sorted(expected_heroes)}, got {sorted(heroes)}")
+
+          barons = {v["id"] for v in data.get("villains", []) if v.get("baron")}
+          expected_barons = {
+              "ultron_prime",
+              "baron_mordo",
+              "baron_maestro",
+              "proxima_midnight",
+          }
+          if barons != expected_barons:
+              errors.append(f"baron roster must be exactly {sorted(expected_barons)}, got {sorted(barons)}")
+
+          doom = next((v for v in data.get("villains", []) if v["id"] == "god_emperor_doom"), None)
+          if doom is None:
+              errors.append("god_emperor_doom is missing")
+          elif len(doom.get("phases", [])) != 3:
+              errors.append("god_emperor_doom must have exactly 3 phases")
+
+          gate = data.get("gates", {}).get("doomstadt", {})
+          if gate.get("requires_all_barons_defeated") is not True:
+              errors.append("gates.doomstadt.requires_all_barons_defeated must be true")
+          if sorted(gate.get("baron_ids", [])) != sorted(expected_barons):
+              errors.append("gates.doomstadt.baron_ids must list all four Barons")
+
+          if errors:
+              for error in errors:
+                  print(f"::error::{error}")
+              sys.exit(1)
+
+          print(f"contract OK: {len(heroes)} heroes, {len(barons)} barons, Doom 3 phases")
+          PY
+
+      - name: Forbid engine purity violations
+        run: |
+          set -euo pipefail
+          engine="frontend/src/engine"
+          if [ ! -d "$engine" ]; then
+            echo "::notice::$engine not present yet; nothing to scan."
+            exit 0
+          fi
+          status=0
+          for pattern in "Math.random" "Date.now" "from 'react'" 'from "react"' "document\." "window\."; do
+            if grep -rnE "$pattern" "$engine"; then
+              echo "::error::forbidden pattern '$pattern' found in $engine"
+              status=1
+            fi
+          done
+          exit $status
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm run test:ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 7
+          if-no-files-found: error
+
+  backend:
+    name: backend
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --dev
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: Mypy
+        run: uv run mypy app tests
+
+      - name: Pytest
+        run: uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=80
+
+  security:
+    name: security
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Secret scan (gitleaks)
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" \
+            zricethezav/gitleaks:v8.30.1 \
+            detect --source /repo --verbose --redact --exit-code 1
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      - name: Audit Python dependencies
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          uv export --frozen --no-emit-project --format requirements-txt > /tmp/requirements.txt
+          uvx --from pip-audit==2.10.1 pip-audit --strict --progress-spinner off \
+            --requirement /tmp/requirements.txt
+
+  docker-smoke:
+    name: docker-smoke
+    runs-on: ubuntu-24.04
+    needs: [frontend, backend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          load: true
+          tags: swb-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          load: true
+          tags: swb-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test frontend image
+        run: |
+          set -euo pipefail
+          docker run -d --name web -p 8080:8080 swb-web:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/ >/dev/null 2>&1; then
+              echo "web responded on attempt ${attempt}"
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::web did not respond within 30 attempts"
+              docker logs web
+              exit 1
+            fi
+            sleep 2
+          done
+          curl -fsSI http://localhost:8080/ | head -n 1
+          metrics_status="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/metrics)"
+          echo "edge /metrics -> ${metrics_status}"
+          if [ "$metrics_status" != "403" ]; then
+            echo "::error::/metrics must return 403 at the edge, got ${metrics_status}"
+            exit 1
+          fi
+          assets_path="$(curl -fsS http://localhost:8080/ | grep -o '/assets/[^"]*\.js' | head -n 1)"
+          echo "asset: ${assets_path}"
+          cache_control="$(curl -sI "http://localhost:8080${assets_path}" | tr -d '\r' | grep -i '^cache-control:')"
+          echo "${cache_control}"
+          case "$cache_control" in
+            *immutable*) ;;
+            *)
+              echo "::error::hashed assets must be served immutable"
+              exit 1
+              ;;
+          esac
+          if ! curl -sI http://localhost:8080/ | tr -d '\r' | grep -qi '^content-security-policy:'; then
+            echo "::error::index response is missing a Content-Security-Policy header"
+            exit 1
+          fi
+          docker rm -f web
+
+      - name: Smoke test backend image
+        run: |
+          set -euo pipefail
+          docker run -d --name api -p 8000:8000 swb-api:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
+              echo "api responded on attempt ${attempt}"
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::api did not respond within 30 attempts"
+              docker logs api
+              exit 1
+            fi
+            sleep 2
+          done
+          body="$(curl -fsS http://localhost:8000/healthz)"
+          echo "healthz: ${body}"
+          [ "$body" = '{"status":"ok"}' ] || { echo "::error::unexpected /healthz body"; exit 1; }
+          docker rm -f api
+
+      - name: Trivy scan frontend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: swb-web:ci
+          format: table
+          exit-code: "1"
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln
+
+      - name: Trivy scan backend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: swb-api:ci
+          format: table
+          exit-code: "1"
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln

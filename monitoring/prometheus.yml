@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # The API is reachable only on the internal compose network; the Nginx edge
+  # denies /metrics to the public internet.
+  - job_name: swb-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
