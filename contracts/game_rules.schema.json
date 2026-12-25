@@ -11,6 +11,7 @@
     "formulas",
     "constants",
     "combat",
+    "timing",
     "heroes",
     "synergies",
     "trials",
@@ -176,7 +177,112 @@
         "hero_id": { "$ref": "#/$defs/id" },
         "par_turns": { "$ref": "#/$defs/positiveInt" },
         "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
-        "rank_cutoffs": { "$ref": "#/$defs/rankCutoffs" }
+        "rank_cutoffs": { "$ref": "#/$defs/rankCutoffs" },
+        "arc": { "$ref": "#/$defs/arcCalibration" }
+      }
+    },
+    "arcCalibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "duration_ms",
+        "arcs",
+        "rearm_ms",
+        "base_spin_deg_per_s",
+        "spin_gain_deg_per_s",
+        "max_spin_deg_per_s",
+        "sweet_spot_deg",
+        "perfect_fraction_pct",
+        "overdrive_streak",
+        "overdrive_sweet_spot_deg",
+        "overdrive_mult_pct",
+        "heat_per_miss_pct",
+        "heat_cool_per_hit_pct",
+        "heat_max_pct",
+        "vent_ms",
+        "points_per_perfect",
+        "points_per_good",
+        "streak_bonus_points"
+      ],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "duration_ms": { "$ref": "#/$defs/positiveInt" },
+        "arcs": { "$ref": "#/$defs/positiveInt" },
+        "rearm_ms": { "$ref": "#/$defs/positiveInt" },
+        "base_spin_deg_per_s": { "$ref": "#/$defs/positiveInt" },
+        "spin_gain_deg_per_s": { "$ref": "#/$defs/nonNegativeInt" },
+        "max_spin_deg_per_s": { "$ref": "#/$defs/positiveInt" },
+        "sweet_spot_deg": { "$ref": "#/$defs/positiveInt" },
+        "perfect_fraction_pct": { "$ref": "#/$defs/percent" },
+        "overdrive_streak": { "$ref": "#/$defs/positiveInt" },
+        "overdrive_sweet_spot_deg": { "$ref": "#/$defs/positiveInt" },
+        "overdrive_mult_pct": { "$ref": "#/$defs/positiveInt" },
+        "heat_per_miss_pct": { "$ref": "#/$defs/positiveInt" },
+        "heat_cool_per_hit_pct": { "$ref": "#/$defs/nonNegativeInt" },
+        "heat_max_pct": { "$ref": "#/$defs/positiveInt" },
+        "vent_ms": { "$ref": "#/$defs/positiveInt" },
+        "points_per_perfect": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_good": { "$ref": "#/$defs/nonNegativeInt" },
+        "streak_bonus_points": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["note", "combat_ring", "parry", "feedback", "stage"],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "combat_ring": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shrink_ms", "perfect_window_ms", "good_window_ms"],
+          "properties": {
+            "shrink_ms": { "$ref": "#/$defs/positiveInt" },
+            "perfect_window_ms": { "$ref": "#/$defs/positiveInt" },
+            "good_window_ms": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "parry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["telegraph_ms", "window_ms", "perfect_window_ms"],
+          "properties": {
+            "telegraph_ms": { "$ref": "#/$defs/positiveInt" },
+            "window_ms": { "$ref": "#/$defs/positiveInt" },
+            "perfect_window_ms": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "feedback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hitstop_ms",
+            "hitstop_crit_ms",
+            "shake_px",
+            "shake_decay_ms",
+            "number_rise_ms",
+            "onomatopoeia_ms"
+          ],
+          "properties": {
+            "hitstop_ms": { "$ref": "#/$defs/nonNegativeInt" },
+            "hitstop_crit_ms": { "$ref": "#/$defs/nonNegativeInt" },
+            "shake_px": { "$ref": "#/$defs/nonNegativeInt" },
+            "shake_decay_ms": { "$ref": "#/$defs/positiveInt" },
+            "number_rise_ms": { "$ref": "#/$defs/positiveInt" },
+            "onomatopoeia_ms": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "stage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hero_strike_ms", "villain_strike_ms", "turn_gap_ms"],
+          "properties": {
+            "hero_strike_ms": { "$ref": "#/$defs/positiveInt" },
+            "villain_strike_ms": { "$ref": "#/$defs/positiveInt" },
+            "turn_gap_ms": { "$ref": "#/$defs/nonNegativeInt" }
+          }
+        }
       }
     },
     "rankCutoffs": {
@@ -464,6 +570,7 @@
         }
       }
     },
+    "timing": { "$ref": "#/$defs/timing" },
     "heroes": {
       "type": "array",
       "minItems": 4,

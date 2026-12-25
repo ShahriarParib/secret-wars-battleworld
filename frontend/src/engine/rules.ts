@@ -105,6 +105,33 @@ export interface TrialRankCutoffs {
   readonly C: number;
 }
 
+/**
+ * Tuning for the Arc Calibration mini-game.
+ *
+ * Angles are whole degrees, durations milliseconds and shares percentages, all as
+ * integers so the contract stays the only place a balance number lives.
+ */
+export interface ArcCalibration {
+  readonly duration_ms: number;
+  readonly arcs: number;
+  readonly rearm_ms: number;
+  readonly base_spin_deg_per_s: number;
+  readonly spin_gain_deg_per_s: number;
+  readonly max_spin_deg_per_s: number;
+  readonly sweet_spot_deg: number;
+  readonly perfect_fraction_pct: number;
+  readonly overdrive_streak: number;
+  readonly overdrive_sweet_spot_deg: number;
+  readonly overdrive_mult_pct: number;
+  readonly heat_per_miss_pct: number;
+  readonly heat_cool_per_hit_pct: number;
+  readonly heat_max_pct: number;
+  readonly vent_ms: number;
+  readonly points_per_perfect: number;
+  readonly points_per_good: number;
+  readonly streak_bonus_points: number;
+}
+
 export interface Trial {
   readonly id: string;
   readonly name: string;
@@ -112,6 +139,8 @@ export interface Trial {
   readonly par_turns: number;
   readonly min_clear_ms: number;
   readonly rank_cutoffs: TrialRankCutoffs;
+  /** Present only on the trial that ships the Arc Calibration mini-game. */
+  readonly arc?: ArcCalibration;
 }
 
 export interface VillainMove {
@@ -255,6 +284,48 @@ export interface CombatRules {
   readonly beyonder_collapse: BeyonderCollapseRules;
 }
 
+/** How long the stage's attack ring takes to close, and the windows it grades. */
+export interface CombatRingRules {
+  readonly shrink_ms: number;
+  readonly perfect_window_ms: number;
+  readonly good_window_ms: number;
+}
+
+/** The parry telegraph and the window in which a parry lands. */
+export interface ParryRules {
+  readonly telegraph_ms: number;
+  readonly window_ms: number;
+  readonly perfect_window_ms: number;
+}
+
+/** Hitstop, shake and floating-text lifetimes. */
+export interface FeedbackRules {
+  readonly hitstop_ms: number;
+  readonly hitstop_crit_ms: number;
+  readonly shake_px: number;
+  readonly shake_decay_ms: number;
+  readonly number_rise_ms: number;
+  readonly onomatopoeia_ms: number;
+}
+
+/** How long the stage spends animating each kind of turn. */
+export interface StageRules {
+  readonly hero_strike_ms: number;
+  readonly villain_strike_ms: number;
+  readonly turn_gap_ms: number;
+}
+
+/**
+ * Presentation timing. None of it feeds the engine's arithmetic: a turn resolves from
+ * the combat rules alone, and these values only decide how the result is staged.
+ */
+export interface TimingRules {
+  readonly combat_ring: CombatRingRules;
+  readonly parry: ParryRules;
+  readonly feedback: FeedbackRules;
+  readonly stage: StageRules;
+}
+
 export interface DoomstadtGate {
   readonly requires_all_barons_defeated: boolean;
   readonly baron_ids: readonly string[];
@@ -286,6 +357,7 @@ export interface GameRules {
   readonly formulas: Readonly<Record<string, string>>;
   readonly constants: Constants;
   readonly combat: CombatRules;
+  readonly timing: TimingRules;
   readonly heroes: readonly Hero[];
   readonly synergies: readonly Synergy[];
   readonly trials: readonly Trial[];
@@ -477,15 +549,79 @@ function parseTrialCutoffs(raw: unknown, path: string): TrialRankCutoffs {
   };
 }
 
-function parseTrial(raw: unknown, path: string): Trial {
+function parseArcCalibration(raw: unknown, path: string): ArcCalibration {
   const source = record(raw, path);
   return {
+    duration_ms: int(source['duration_ms'], `${path}.duration_ms`),
+    arcs: int(source['arcs'], `${path}.arcs`),
+    rearm_ms: int(source['rearm_ms'], `${path}.rearm_ms`),
+    base_spin_deg_per_s: int(source['base_spin_deg_per_s'], `${path}.base_spin_deg_per_s`),
+    spin_gain_deg_per_s: int(source['spin_gain_deg_per_s'], `${path}.spin_gain_deg_per_s`),
+    max_spin_deg_per_s: int(source['max_spin_deg_per_s'], `${path}.max_spin_deg_per_s`),
+    sweet_spot_deg: int(source['sweet_spot_deg'], `${path}.sweet_spot_deg`),
+    perfect_fraction_pct: int(source['perfect_fraction_pct'], `${path}.perfect_fraction_pct`),
+    overdrive_streak: int(source['overdrive_streak'], `${path}.overdrive_streak`),
+    overdrive_sweet_spot_deg: int(
+      source['overdrive_sweet_spot_deg'],
+      `${path}.overdrive_sweet_spot_deg`,
+    ),
+    overdrive_mult_pct: int(source['overdrive_mult_pct'], `${path}.overdrive_mult_pct`),
+    heat_per_miss_pct: int(source['heat_per_miss_pct'], `${path}.heat_per_miss_pct`),
+    heat_cool_per_hit_pct: int(source['heat_cool_per_hit_pct'], `${path}.heat_cool_per_hit_pct`),
+    heat_max_pct: int(source['heat_max_pct'], `${path}.heat_max_pct`),
+    vent_ms: int(source['vent_ms'], `${path}.vent_ms`),
+    points_per_perfect: int(source['points_per_perfect'], `${path}.points_per_perfect`),
+    points_per_good: int(source['points_per_good'], `${path}.points_per_good`),
+    streak_bonus_points: int(source['streak_bonus_points'], `${path}.streak_bonus_points`),
+  };
+}
+
+function parseTrial(raw: unknown, path: string): Trial {
+  const source = record(raw, path);
+  const trial: Trial = {
     id: str(source['id'], `${path}.id`),
     name: str(source['name'], `${path}.name`),
     hero_id: str(source['hero_id'], `${path}.hero_id`),
     par_turns: int(source['par_turns'], `${path}.par_turns`),
     min_clear_ms: int(source['min_clear_ms'], `${path}.min_clear_ms`),
     rank_cutoffs: parseTrialCutoffs(source['rank_cutoffs'], `${path}.rank_cutoffs`),
+  };
+  if (source['arc'] === undefined) {
+    return trial;
+  }
+  return { ...trial, arc: parseArcCalibration(source['arc'], `${path}.arc`) };
+}
+
+function parseTiming(raw: unknown, path: string): TimingRules {
+  const source = record(raw, path);
+  const ring = record(source['combat_ring'], `${path}.combat_ring`);
+  const parry = record(source['parry'], `${path}.parry`);
+  const feedback = record(source['feedback'], `${path}.feedback`);
+  const stage = record(source['stage'], `${path}.stage`);
+  return {
+    combat_ring: {
+      shrink_ms: int(ring['shrink_ms'], `${path}.combat_ring.shrink_ms`),
+      perfect_window_ms: int(ring['perfect_window_ms'], `${path}.combat_ring.perfect_window_ms`),
+      good_window_ms: int(ring['good_window_ms'], `${path}.combat_ring.good_window_ms`),
+    },
+    parry: {
+      telegraph_ms: int(parry['telegraph_ms'], `${path}.parry.telegraph_ms`),
+      window_ms: int(parry['window_ms'], `${path}.parry.window_ms`),
+      perfect_window_ms: int(parry['perfect_window_ms'], `${path}.parry.perfect_window_ms`),
+    },
+    feedback: {
+      hitstop_ms: int(feedback['hitstop_ms'], `${path}.feedback.hitstop_ms`),
+      hitstop_crit_ms: int(feedback['hitstop_crit_ms'], `${path}.feedback.hitstop_crit_ms`),
+      shake_px: int(feedback['shake_px'], `${path}.feedback.shake_px`),
+      shake_decay_ms: int(feedback['shake_decay_ms'], `${path}.feedback.shake_decay_ms`),
+      number_rise_ms: int(feedback['number_rise_ms'], `${path}.feedback.number_rise_ms`),
+      onomatopoeia_ms: int(feedback['onomatopoeia_ms'], `${path}.feedback.onomatopoeia_ms`),
+    },
+    stage: {
+      hero_strike_ms: int(stage['hero_strike_ms'], `${path}.stage.hero_strike_ms`),
+      villain_strike_ms: int(stage['villain_strike_ms'], `${path}.stage.villain_strike_ms`),
+      turn_gap_ms: int(stage['turn_gap_ms'], `${path}.stage.turn_gap_ms`),
+    },
   };
 }
 
@@ -761,6 +897,7 @@ export function parseRules(raw: unknown): GameRules {
     formulas: parseFormulas(source['formulas'], 'rules.formulas'),
     constants: parseConstants(source['constants'], 'rules.constants'),
     combat: parseCombat(source['combat'], 'rules.combat'),
+    timing: parseTiming(source['timing'], 'rules.timing'),
     heroes: array(source['heroes'], 'rules.heroes').map((hero, index) =>
       parseHero(hero, `rules.heroes[${index}]`),
     ),
@@ -840,6 +977,30 @@ function assertCrossReferences(rules: GameRules): void {
   if (rules.combat.team_up.gauge_cost > synergyRules.max) {
     throw new RulesContractError('rules.combat.team_up.gauge_cost must not exceed synergy.max');
   }
+
+  // A window wider than the animation it belongs to is either unwinnable or free, and a
+  // client cannot repair that at runtime, so it is rejected at load.
+  const ring = rules.timing.combat_ring;
+  if (!(ring.perfect_window_ms <= ring.good_window_ms && ring.good_window_ms <= ring.shrink_ms)) {
+    throw new RulesContractError('rules.timing.combat_ring: windows must be nested inside shrink_ms');
+  }
+  const parry = rules.timing.parry;
+  if (!(parry.perfect_window_ms <= parry.window_ms && parry.window_ms <= parry.telegraph_ms)) {
+    throw new RulesContractError('rules.timing.parry: windows must be nested inside telegraph_ms');
+  }
+
+  for (const trial of rules.trials) {
+    const arc = trial.arc;
+    if (arc === undefined) {
+      continue;
+    }
+    if (arc.overdrive_sweet_spot_deg < arc.sweet_spot_deg) {
+      throw new RulesContractError(`rules.trials.${trial.id}.arc: Overdrive must not narrow the sweet spot`);
+    }
+    if (arc.vent_ms >= arc.duration_ms) {
+      throw new RulesContractError(`rules.trials.${trial.id}.arc: vent_ms must be shorter than duration_ms`);
+    }
+  }
 }
 
 /** Find a hero by id, or undefined. */
@@ -892,3 +1053,8 @@ export function isDoomstadtUnlocked(rules: GameRules, defeatedBaronIds: readonly
  * A bad contract fails here, at import, rather than mid-fight.
  */
 export const rules: GameRules = parseRules(contractJson);
+
+/** The Arc Calibration mini-game tuning, or undefined when the contract does not ship it. */
+export function arcCalibrationTuning(rules: GameRules): ArcCalibration | undefined {
+  return rules.trials.find((trial) => trial.arc !== undefined)?.arc;
+}

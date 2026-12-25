@@ -15,8 +15,10 @@ describe('App', () => {
 
     render(<App />);
 
-    expect(screen.getByRole('heading', { name: 'Secret Wars: Battleworld' })).toBeInTheDocument();
-    expect(screen.getByText(/non-commercial fan project/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Secret Wars/ })).toBeInTheDocument();
+    expect(screen.getByText(/non-commercial/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enter Battleworld' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hall of Records' })).toBeInTheDocument();
   });
 
   it('shows the API status once the health check resolves', async () => {

@@ -27,6 +27,7 @@ SCHEMA_PATH = CONTRACTS / "game_rules.schema.json"
 HERO_IDS = {"iron_man_mk85", "captain_america", "thor_stormbreaker", "doctor_strange"}
 BARON_IDS = {"ultron_prime", "baron_mordo", "baron_maestro", "proxima_midnight"}
 DOOM_ID = "god_emperor_doom"
+ARC_TRIAL_ID = "arc_calibration"
 DOOM_TOTAL_HP = 3900
 DOOM_PHASE_HP = [1365, 1365, 1170]
 DIFFICULTY_PCT = {"STANDARD": 100, "HEROIC": 125, "INCURSION": 160}
@@ -236,6 +237,75 @@ def check_scoring(rules: dict[str, Any]) -> list[str]:
     return errors
 
 
+def check_timing(rules: dict[str, Any]) -> list[str]:
+    """Validate the presentation windows the stage and the trial read.
+
+    The stage draws shrinking rings and a parry telegraph, and a window wider than the
+    animation it belongs to would be unwinnable or free. These ordering invariants are
+    the ones a client cannot repair at runtime, so they fail here instead.
+    """
+    errors: list[str] = []
+    timing = rules["timing"]
+
+    ring = timing["combat_ring"]
+    if not ring["perfect_window_ms"] <= ring["good_window_ms"] <= ring["shrink_ms"]:
+        errors.append(
+            "timing.combat_ring must satisfy perfect_window_ms <= good_window_ms <= shrink_ms"
+        )
+
+    parry = timing["parry"]
+    if not parry["perfect_window_ms"] <= parry["window_ms"] <= parry["telegraph_ms"]:
+        errors.append("timing.parry must satisfy perfect_window_ms <= window_ms <= telegraph_ms")
+
+    feedback = timing["feedback"]
+    if feedback["hitstop_crit_ms"] < feedback["hitstop_ms"]:
+        errors.append("timing.feedback.hitstop_crit_ms must not be shorter than hitstop_ms")
+
+    return errors
+
+
+def check_trials(rules: dict[str, Any]) -> list[str]:
+    """Validate the Arc Calibration mini-game tuning.
+
+    Only the trial that ships the mini-game carries an ``arc`` block; the others are
+    gated to a later slice. The block is required here because the frontend reads every
+    number from it, so a missing or self-contradictory block must fail before a build.
+    """
+    errors: list[str] = []
+    trial = next((t for t in rules["trials"] if t["id"] == ARC_TRIAL_ID), None)
+    if trial is None:
+        return [f"trial {ARC_TRIAL_ID} is missing"]
+
+    arc = trial.get("arc")
+    if arc is None:
+        return [f"trial {ARC_TRIAL_ID} must carry an arc block"]
+
+    if arc["overdrive_sweet_spot_deg"] < arc["sweet_spot_deg"]:
+        errors.append(
+            f"{ARC_TRIAL_ID}.arc.overdrive_sweet_spot_deg must not be narrower than sweet_spot_deg"
+        )
+    if arc["overdrive_mult_pct"] < 100:
+        errors.append(f"{ARC_TRIAL_ID}.arc.overdrive_mult_pct must be at least 100")
+    if arc["heat_per_miss_pct"] > arc["heat_max_pct"]:
+        errors.append(f"{ARC_TRIAL_ID}.arc.heat_per_miss_pct must not exceed heat_max_pct")
+    if arc["vent_ms"] >= arc["duration_ms"]:
+        errors.append(f"{ARC_TRIAL_ID}.arc.vent_ms must be shorter than duration_ms")
+    if arc["rearm_ms"] >= arc["duration_ms"]:
+        errors.append(f"{ARC_TRIAL_ID}.arc.rearm_ms must be shorter than duration_ms")
+    if arc["max_spin_deg_per_s"] < arc["base_spin_deg_per_s"]:
+        errors.append(f"{ARC_TRIAL_ID}.arc.max_spin_deg_per_s must not be below base_spin_deg_per_s")
+    if arc["sweet_spot_deg"] * 2 > 360:
+        errors.append(f"{ARC_TRIAL_ID}.arc.sweet_spot_deg must leave part of the circle unlit")
+    if arc["points_per_good"] > arc["points_per_perfect"]:
+        errors.append(f"{ARC_TRIAL_ID}.arc.points_per_good must not exceed points_per_perfect")
+
+    cutoffs = trial["rank_cutoffs"]
+    if not cutoffs["S"] >= cutoffs["A"] >= cutoffs["B"]:
+        errors.append(f"{ARC_TRIAL_ID}.rank_cutoffs must be descending")
+
+    return errors
+
+
 def main() -> int:
     if not RULES_PATH.is_file():
         print(f"::error::missing contract {RULES_PATH}")
@@ -255,6 +325,8 @@ def main() -> int:
         *check_doom(rules),
         *check_combat(rules),
         *check_scoring(rules),
+        *check_timing(rules),
+        *check_trials(rules),
     ]
 
     if errors:

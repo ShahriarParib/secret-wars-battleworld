@@ -30,6 +30,15 @@ import { ABILITY_SLOTS } from './rules';
 /** Wire-format version. Bump it whenever the encoding changes. */
 export const REPLAY_VERSION = 1;
 
+/**
+ * Revision of the engine that produced a replay, sent with every submission.
+ *
+ * The server stores it next to the run so a result can be traced to the client build that
+ * claimed it. It is an identifier, not a rule: nothing in the contract or the server's
+ * verification depends on its value.
+ */
+export const ENGINE_VERSION = '0.3.0';
+
 /** Prefix of every encoded replay. */
 export const REPLAY_PREFIX = 'swb-replay';
 

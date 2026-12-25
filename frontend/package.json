@@ -18,6 +18,8 @@
     "test:ci": "vitest run --coverage"
   },
   "dependencies": {
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
