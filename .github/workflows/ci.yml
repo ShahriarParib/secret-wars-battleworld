@@ -183,7 +183,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - name: Build frontend image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           # Repository root: the engine imports the gameplay contract, so it must
           # be in the build context.
@@ -195,7 +195,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Build backend image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           # Repository root: the contract is baked into the image.
           context: .
