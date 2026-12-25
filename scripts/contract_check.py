@@ -231,9 +231,6 @@ def check_scoring(rules: dict[str, Any]) -> list[str]:
     if found != DIFFICULTY_PCT:
         errors.append(f"difficulty multipliers must be {DIFFICULTY_PCT}, got {found}")
 
-    if "min_clear_ms" not in scoring:
-        errors.append("scoring.min_clear_ms is required")
-
     return errors
 
 

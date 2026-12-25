@@ -558,3 +558,55 @@ describe('a lost fight', () => {
     }
   });
 });
+
+describe("Doom's phase transitions", () => {
+  const DOOM = { villainId: 'god_emperor_doom', heroId: 'thor_stormbreaker' } as const;
+
+  it('records a phase_complete for every transition, so the replay can win the raid', () => {
+    const result = playOut(makeStage(DOOM));
+
+    expect(result.status).toBe('won');
+    const transitions = decodeReplay(result.replay).actions.filter(
+      (action) => action.kind === 'phase_complete',
+    );
+    expect(transitions).toHaveLength(2);
+  });
+
+  it('holds each transition for the contract duration before the fight resumes', () => {
+    const stage = makeStage(DOOM);
+    const transitionMs = rules.gates.doom_phase_transition.transition_ms;
+
+    // Play until the first transition opens.
+    for (let frame = 0; frame < 20_000; frame += 1) {
+      const view = stage.view();
+      if (view.phase === 'phase_transition') {
+        break;
+      }
+      if (view.phase === 'hero_input') {
+        stage.choose(bestSlot(stage));
+        stage.lockRing();
+      }
+      stage.update(20);
+    }
+
+    expect(stage.view().phase).toBe('phase_transition');
+    const turnsBefore = turnsTaken(stage.fight);
+
+    stage.update(transitionMs - 1);
+    expect(stage.view().phase).toBe('phase_transition');
+    stage.update(2);
+    expect(stage.view().phase).not.toBe('phase_transition');
+
+    // The transition is an interrupt: it consumes no turn.
+    expect(turnsTaken(stage.fight)).toBe(turnsBefore);
+  });
+
+  it('rebuilds the same raid from its own replay', () => {
+    const result = playOut(makeStage(DOOM));
+    const rebuilt = runReplay(rules, decodeReplay(result.replay));
+
+    expect(rebuilt.state.status).toBe('won');
+    expect(turnsTaken(rebuilt.state)).toBe(result.turns);
+    expect(scoreFight(rebuilt.state).score).toBe(result.score);
+  });
+});

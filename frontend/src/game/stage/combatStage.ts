@@ -57,6 +57,7 @@ export type StagePhase =
   | 'hero_strike'
   | 'villain_telegraph'
   | 'villain_strike'
+  | 'phase_transition'
   | 'gap'
   | 'ended';
 
@@ -389,6 +390,11 @@ export class CombatStage {
           this.setPhase('gap');
         }
         break;
+      case 'phase_transition':
+        if (this.phaseMs >= this.rules.gates.doom_phase_transition.transition_ms) {
+          this.completePhaseTransition();
+        }
+        break;
       case 'gap':
         if (this.phaseMs >= stage.turn_gap_ms) {
           this.advance();
@@ -430,6 +436,14 @@ export class CombatStage {
   private advance(): void {
     if (this.state.status !== 'ongoing') {
       this.finish();
+      return;
+    }
+    // Doom turns invulnerable when a phase falls, and only a recorded `phase_complete`
+    // lifts it. Without this the next phase could never be damaged and the fight would
+    // deadlock with the boss still standing.
+    if (this.state.pending_phase_transition) {
+      this.banner = `${this.state.villain.name} reforms`;
+      this.setPhase('phase_transition');
       return;
     }
     const peek = advanceToNextActor(this.state);
@@ -477,6 +491,15 @@ export class CombatStage {
       return;
     }
     this.setPhase('hero_strike');
+  }
+
+  /** Record the transition's completion and hand the turn back to the queue. */
+  private completePhaseTransition(): void {
+    const action: ReplayAction = { kind: 'phase_complete' };
+    this.state = applyAction(this.state, action).state;
+    this.replay = appendAction(this.replay, action);
+    this.villainAction = 'idle';
+    this.setPhase('gap');
   }
 
   private beginVillainStrike(): void {

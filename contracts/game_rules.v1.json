@@ -293,7 +293,6 @@
       "weaknesses": ["storm", "mystic"],
       "score_value": 5000,
       "par_turns": 10,
-      "min_clear_ms": 240000,
       "relics": ["cradle_core", "subroutine_shard"]
     },
     {
@@ -309,7 +308,6 @@
       "weaknesses": ["tech", "melee"],
       "score_value": 5000,
       "par_turns": 10,
-      "min_clear_ms": 240000,
       "relics": ["watoomb_fragment", "mirror_dimension_shard"]
     },
     {
@@ -325,7 +323,6 @@
       "weaknesses": ["mystic", "shield"],
       "score_value": 5000,
       "par_turns": 11,
-      "min_clear_ms": 260000,
       "relics": ["gamma_heart", "worldbreaker_knuckle"]
     },
     {
@@ -341,7 +338,6 @@
       "weaknesses": ["armor", "asgardian"],
       "score_value": 5000,
       "par_turns": 9,
-      "min_clear_ms": 220000,
       "relics": ["glider_lance_tip", "black_order_sigil"]
     },
     {
@@ -351,7 +347,6 @@
       "hp": 3900,
       "score_value": 25000,
       "par_turns": 16,
-      "min_clear_ms": 420000,
       "phases": [
         {
           "id": 1,
@@ -440,7 +435,6 @@
     "par_bonus": 1500,
     "no_damage_bonus": 2000,
     "assist_mult_pct": 75,
-    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 },
-    "min_clear_ms": 60000
+    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 }
   }
 }

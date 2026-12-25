@@ -170,7 +170,7 @@
     "trial": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "hero_id", "par_turns", "min_clear_ms", "rank_cutoffs"],
+      "required": ["id", "name", "hero_id", "par_turns", "rank_cutoffs"],
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "name": { "type": "string", "minLength": 1 },
@@ -357,7 +357,6 @@
         "weaknesses",
         "score_value",
         "par_turns",
-        "min_clear_ms",
         "relics"
       ],
       "properties": {
@@ -373,7 +372,6 @@
         "weaknesses": { "$ref": "#/$defs/tags" },
         "score_value": { "$ref": "#/$defs/positiveInt" },
         "par_turns": { "$ref": "#/$defs/positiveInt" },
-        "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
         "relics": {
           "type": "array",
           "minItems": 2,
@@ -386,7 +384,7 @@
     "doom": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "baron", "hp", "score_value", "par_turns", "min_clear_ms", "phases"],
+      "required": ["id", "name", "baron", "hp", "score_value", "par_turns", "phases"],
       "properties": {
         "id": { "type": "string", "const": "god_emperor_doom" },
         "name": { "type": "string", "minLength": 1 },
@@ -394,7 +392,6 @@
         "hp": { "type": "integer", "const": 3900 },
         "score_value": { "$ref": "#/$defs/positiveInt" },
         "par_turns": { "$ref": "#/$defs/positiveInt" },
-        "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
         "phases": {
           "type": "array",
           "minItems": 3,
@@ -660,8 +657,7 @@
         "par_bonus",
         "no_damage_bonus",
         "assist_mult_pct",
-        "rank_cutoffs",
-        "min_clear_ms"
+        "rank_cutoffs"
       ],
       "properties": {
         "base_points": { "$ref": "#/$defs/positiveInt" },
@@ -680,8 +676,7 @@
             "B": { "type": "integer", "const": 8000 },
             "C": { "type": "integer", "const": 0 }
           }
-        },
-        "min_clear_ms": { "$ref": "#/$defs/positiveInt" }
+        }
       }
     }
   }

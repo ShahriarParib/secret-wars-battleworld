@@ -406,3 +406,66 @@ not by moving the threshold.
 - The SSE stream is exercised in the browser against a fake `EventSource`; the
   backend route's headers were asserted on response objects rather than through a live
   streaming transport.
+
+---
+
+## Slice 05 follow-up — the leaderboard was unreachable
+
+Branch: `feat/05-vertical-slice-hud`, on top of the slice commit. This entry corrects the
+"Not done" section above: the Docker stack was brought up and every screen was observed.
+
+### The defect
+
+Every genuine run was flagged `clear_too_fast` and excluded from the leaderboard. The
+browser journey's result screen said *"Run recorded as flagged. It is not ranked."* and
+the board showed zero rows.
+
+The cause was a flat per-villain `min_clear_ms` in the contract — 240 s for a Baron,
+420 s for Doom — checked against the client's claimed duration. The shipped stage
+presents a 31-action Baron fight in about 39 s, so no honest run could ever pass. The
+first attempt at a fix lowered those constants to the derived minimum; that was reverted,
+because hand-tuning a floor is the same mistake in a new place: it still encodes a number
+the presentation can drift away from.
+
+### The fix
+
+- `backend/app/services/anti_cheat.py` — `presentation_floor_ms(rules, actions)` replaces
+  the flat minimum. The floor is computed from the replay's own action list and the
+  contract's `timing` block (strike animations, turn gap, parry telegraph and window), so
+  it cannot be lowered by a client and cannot drift from the stage. A hero turn costs its
+  strike plus the following gap (the ring can be locked the instant it opens); a villain
+  turn costs the telegraph, the parry window, the strike and both gaps.
+- The per-villain `min_clear_ms` and the unused `scoring.min_clear_ms` fallback were
+  removed from the contract, its schema, `rules.ts` and `contract_check.py`, so no
+  unreachable threshold can be reintroduced.
+- `frontend/src/game/stage/combatStage.ts` — a second defect found while deriving the
+  floor: the stage never recorded a `phase_complete` action, so Doom's invulnerable phase
+  transition never lifted and a Doom raid could not be won in the browser. The stage now
+  presents the transition for `gates.doom_phase_transition.transition_ms` and records the
+  action.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
+| `scripts/gen_parity_vectors.py` | 20 vectors; `git diff --exit-code` on `parity_vectors.json` clean |
+| `uv run ruff check .` / `ruff format --check .` / `mypy app tests` | clean |
+| `uv run pytest --cov=app --cov-fail-under=80` | 312 passed; 84.89% |
+| `npm run lint` / `npm run typecheck` | clean |
+| `npm run test:ci` | 397 passed across 11 files |
+| `npm run build` | clean |
+| Docker Compose | `docker compose up -d --wait` healthy on `:8080` |
+| Browser journey (headless Chrome 153, 14 screenshots) | title, leaderboard, callsign/difficulty, map, trial, combat, result, leaderboard after the run; no console errors |
+| Live result | `Verified by the server. Your result is on the board.` — the board shows the run |
+| Database | `verification_status=verified`, `flag_reasons={"reasons":[]}` |
+| SSE over a live transport | `Content-Type: text/event-stream`, `X-Accel-Buffering: no`, chunked, `event: snapshot` carrying the verified entry |
+
+### Still not done
+
+- The `review` skill has still not been executed; its file is outside this workspace.
+- Trivy is not installed here, so the CI image scans were not run locally.
+- One legacy row from before this fix remains `flagged` in the development database. It
+  was flagged under the old rule and has not been re-verified.
+- Doomstadt was not played end to end in the browser; the phase-transition fix is covered
+  by stage tests that play the full raid and rebuild it from its own replay.

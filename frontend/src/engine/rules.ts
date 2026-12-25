@@ -168,7 +168,6 @@ export interface Baron extends CombatantStats {
   readonly baron: true;
   readonly score_value: number;
   readonly par_turns: number;
-  readonly min_clear_ms: number;
   readonly relics: readonly string[];
 }
 
@@ -185,7 +184,6 @@ export interface Doom {
   readonly hp: number;
   readonly score_value: number;
   readonly par_turns: number;
-  readonly min_clear_ms: number;
   readonly phases: readonly DoomPhase[];
 }
 
@@ -211,7 +209,6 @@ export interface Scoring {
   readonly no_damage_bonus: number;
   readonly assist_mult_pct: number;
   readonly rank_cutoffs: RankCutoffs;
-  readonly min_clear_ms: number;
 }
 
 export interface Constants {
@@ -661,7 +658,6 @@ function parseVillain(raw: unknown, path: string): Villain {
   const name = str(source['name'], `${path}.name`);
   const scoreValue = int(source['score_value'], `${path}.score_value`);
   const parTurns = int(source['par_turns'], `${path}.par_turns`);
-  const minClearMs = int(source['min_clear_ms'], `${path}.min_clear_ms`);
 
   if (isBaron) {
     return {
@@ -671,7 +667,6 @@ function parseVillain(raw: unknown, path: string): Villain {
       baron: true,
       score_value: scoreValue,
       par_turns: parTurns,
-      min_clear_ms: minClearMs,
       relics: strArray(source['relics'], `${path}.relics`),
     };
   }
@@ -702,7 +697,6 @@ function parseVillain(raw: unknown, path: string): Villain {
     hp: int(source['hp'], `${path}.hp`),
     score_value: scoreValue,
     par_turns: parTurns,
-    min_clear_ms: minClearMs,
     phases,
   };
 }
@@ -813,7 +807,6 @@ function parseScoring(raw: unknown, path: string): Scoring {
     no_damage_bonus: int(source['no_damage_bonus'], `${path}.no_damage_bonus`),
     assist_mult_pct: int(source['assist_mult_pct'], `${path}.assist_mult_pct`),
     rank_cutoffs: parseCutoffs(source['rank_cutoffs'], `${path}.rank_cutoffs`),
-    min_clear_ms: int(source['min_clear_ms'], `${path}.min_clear_ms`),
   };
 }
 
