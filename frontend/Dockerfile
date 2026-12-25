@@ -8,7 +8,7 @@
 #
 # The layout inside the image mirrors the repository (`/app/frontend` next to
 # `/app/contracts`) so those relative imports resolve exactly as they do locally.
-FROM node:22.24.0-alpine3.24 AS build
+FROM node:26.15.1-alpine3.24 AS build
 
 WORKDIR /app/frontend
 
