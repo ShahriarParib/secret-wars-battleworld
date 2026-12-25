@@ -141,6 +141,73 @@ export interface Trial {
   readonly rank_cutoffs: TrialRankCutoffs;
   /** Present only on the trial that ships the Arc Calibration mini-game. */
   readonly arc?: ArcCalibration;
+  /** Present only on Captain America's trial. */
+  readonly ricochet?: VibraniumRicochet;
+  /** Present only on Thor's trial. */
+  readonly forge?: BifrostForgeSurge;
+  /** Present only on Doctor Strange's trial. */
+  readonly sigil?: SanctumSigilTrace;
+}
+
+/**
+ * Tuning for the Vibranium Ricochet mini-game.
+ *
+ * The shield sweeps a track and a lock is graded by how far its marker is from the centre
+ * of the gold band, so the band is a share of the track rather than an angle.
+ */
+export interface VibraniumRicochet {
+  readonly duration_ms: number;
+  readonly rearm_ms: number;
+  readonly base_sweep_ms: number;
+  readonly sweep_gain_ms: number;
+  readonly min_sweep_ms: number;
+  readonly sweet_spot_pct: number;
+  readonly perfect_fraction_pct: number;
+  readonly combo_streak: number;
+  readonly combo_mult_pct: number;
+  readonly combo_penalty_points: number;
+  readonly points_per_perfect: number;
+  readonly points_per_good: number;
+  readonly streak_bonus_points: number;
+}
+
+/** Tuning for the Bifrost Forge Surge mini-game: a charge that rises to a peak and falls. */
+export interface BifrostForgeSurge {
+  readonly duration_ms: number;
+  readonly rearm_ms: number;
+  readonly base_cycle_ms: number;
+  readonly cycle_gain_ms: number;
+  readonly min_cycle_ms: number;
+  readonly peak_band_pct: number;
+  readonly perfect_fraction_pct: number;
+  readonly charge_pct_per_hit: number;
+  readonly instability_pct_per_miss: number;
+  readonly instability_max_pct: number;
+  readonly instability_cool_per_hit_pct: number;
+  readonly stall_ms: number;
+  readonly surge_target_pct: number;
+  readonly surge_bonus_points: number;
+  readonly points_per_perfect: number;
+  readonly points_per_good: number;
+  readonly streak_bonus_points: number;
+}
+
+/** Tuning for the Sanctum Sigil Trace mini-game: a turning mandala of nodes. */
+export interface SanctumSigilTrace {
+  readonly duration_ms: number;
+  readonly nodes: number;
+  readonly rearm_ms: number;
+  readonly base_spin_deg_per_s: number;
+  readonly spin_gain_deg_per_s: number;
+  readonly max_spin_deg_per_s: number;
+  readonly sweet_spot_deg: number;
+  readonly perfect_fraction_pct: number;
+  readonly wrong_seal_pct: number;
+  readonly trace_target_pct: number;
+  readonly completion_bonus_points: number;
+  readonly points_per_perfect: number;
+  readonly points_per_good: number;
+  readonly streak_bonus_points: number;
 }
 
 export interface VillainMove {
@@ -270,6 +337,23 @@ export interface BeyonderCollapseRules {
   readonly note: string;
 }
 
+/** Lanes, the guard, and the gold beam a guard reflects. */
+export interface DefenseRules {
+  readonly lanes: number;
+  readonly guard_mitigation_pct: number;
+  readonly beam_every_n_villain_turns: number;
+  readonly beam_reflect_pct: number;
+  readonly beam_reflect_cap: number;
+  readonly note: string;
+}
+
+/** The free interrupt that raises a hero's charge so the queue picks them next. */
+export interface HotSwapRules {
+  readonly charge_grant: number;
+  readonly cooldown_turns: number;
+  readonly note: string;
+}
+
 export interface CombatRules {
   readonly turn_queue: TurnQueueRules;
   readonly armor_break: ArmorBreakRules;
@@ -279,6 +363,8 @@ export interface CombatRules {
   readonly synergy: SynergyGaugeRules;
   readonly team_up: TeamUpRules;
   readonly beyonder_collapse: BeyonderCollapseRules;
+  readonly defense: DefenseRules;
+  readonly hot_swap: HotSwapRules;
 }
 
 /** How long the stage's attack ring takes to close, and the windows it grades. */
@@ -312,6 +398,16 @@ export interface StageRules {
   readonly turn_gap_ms: number;
 }
 
+/** Presentation timing for live combat, in milliseconds. */
+export interface LiveRules {
+  readonly telegraph_ms: number;
+  readonly auto_basic_ms: number;
+  readonly hero_ready_gap_ms: number;
+  readonly dash_ms: number;
+  readonly iframe_ms: number;
+  readonly note: string;
+}
+
 /**
  * Presentation timing. None of it feeds the engine's arithmetic: a turn resolves from
  * the combat rules alone, and these values only decide how the result is staged.
@@ -321,6 +417,7 @@ export interface TimingRules {
   readonly parry: ParryRules;
   readonly feedback: FeedbackRules;
   readonly stage: StageRules;
+  readonly live: LiveRules;
 }
 
 export interface DoomstadtGate {
@@ -584,9 +681,98 @@ function parseTrial(raw: unknown, path: string): Trial {
     rank_cutoffs: parseTrialCutoffs(source['rank_cutoffs'], `${path}.rank_cutoffs`),
   };
   if (source['arc'] === undefined) {
-    return trial;
+    return withMiniGame(trial, source, path);
   }
-  return { ...trial, arc: parseArcCalibration(source['arc'], `${path}.arc`) };
+  return withMiniGame(
+    { ...trial, arc: parseArcCalibration(source['arc'], `${path}.arc`) },
+    source,
+    path,
+  );
+}
+
+/** Attach whichever mini-game block a trial carries, if any. */
+function withMiniGame(trial: Trial, source: Record<string, unknown>, path: string): Trial {
+  if (source['ricochet'] !== undefined) {
+    return { ...trial, ricochet: parseRicochet(source['ricochet'], `${path}.ricochet`) };
+  }
+  if (source['forge'] !== undefined) {
+    return { ...trial, forge: parseForge(source['forge'], `${path}.forge`) };
+  }
+  if (source['sigil'] !== undefined) {
+    return { ...trial, sigil: parseSigil(source['sigil'], `${path}.sigil`) };
+  }
+  return trial;
+}
+
+function parseRicochet(raw: unknown, path: string): VibraniumRicochet {
+  const source = record(raw, path);
+  return {
+    duration_ms: int(source['duration_ms'], `${path}.duration_ms`),
+    rearm_ms: int(source['rearm_ms'], `${path}.rearm_ms`),
+    base_sweep_ms: int(source['base_sweep_ms'], `${path}.base_sweep_ms`),
+    sweep_gain_ms: int(source['sweep_gain_ms'], `${path}.sweep_gain_ms`),
+    min_sweep_ms: int(source['min_sweep_ms'], `${path}.min_sweep_ms`),
+    sweet_spot_pct: int(source['sweet_spot_pct'], `${path}.sweet_spot_pct`),
+    perfect_fraction_pct: int(source['perfect_fraction_pct'], `${path}.perfect_fraction_pct`),
+    combo_streak: int(source['combo_streak'], `${path}.combo_streak`),
+    combo_mult_pct: int(source['combo_mult_pct'], `${path}.combo_mult_pct`),
+    combo_penalty_points: int(source['combo_penalty_points'], `${path}.combo_penalty_points`),
+    points_per_perfect: int(source['points_per_perfect'], `${path}.points_per_perfect`),
+    points_per_good: int(source['points_per_good'], `${path}.points_per_good`),
+    streak_bonus_points: int(source['streak_bonus_points'], `${path}.streak_bonus_points`),
+  };
+}
+
+function parseForge(raw: unknown, path: string): BifrostForgeSurge {
+  const source = record(raw, path);
+  return {
+    duration_ms: int(source['duration_ms'], `${path}.duration_ms`),
+    rearm_ms: int(source['rearm_ms'], `${path}.rearm_ms`),
+    base_cycle_ms: int(source['base_cycle_ms'], `${path}.base_cycle_ms`),
+    cycle_gain_ms: int(source['cycle_gain_ms'], `${path}.cycle_gain_ms`),
+    min_cycle_ms: int(source['min_cycle_ms'], `${path}.min_cycle_ms`),
+    peak_band_pct: int(source['peak_band_pct'], `${path}.peak_band_pct`),
+    perfect_fraction_pct: int(source['perfect_fraction_pct'], `${path}.perfect_fraction_pct`),
+    charge_pct_per_hit: int(source['charge_pct_per_hit'], `${path}.charge_pct_per_hit`),
+    instability_pct_per_miss: int(
+      source['instability_pct_per_miss'],
+      `${path}.instability_pct_per_miss`,
+    ),
+    instability_max_pct: int(source['instability_max_pct'], `${path}.instability_max_pct`),
+    instability_cool_per_hit_pct: int(
+      source['instability_cool_per_hit_pct'],
+      `${path}.instability_cool_per_hit_pct`,
+    ),
+    stall_ms: int(source['stall_ms'], `${path}.stall_ms`),
+    surge_target_pct: int(source['surge_target_pct'], `${path}.surge_target_pct`),
+    surge_bonus_points: int(source['surge_bonus_points'], `${path}.surge_bonus_points`),
+    points_per_perfect: int(source['points_per_perfect'], `${path}.points_per_perfect`),
+    points_per_good: int(source['points_per_good'], `${path}.points_per_good`),
+    streak_bonus_points: int(source['streak_bonus_points'], `${path}.streak_bonus_points`),
+  };
+}
+
+function parseSigil(raw: unknown, path: string): SanctumSigilTrace {
+  const source = record(raw, path);
+  return {
+    duration_ms: int(source['duration_ms'], `${path}.duration_ms`),
+    nodes: int(source['nodes'], `${path}.nodes`),
+    rearm_ms: int(source['rearm_ms'], `${path}.rearm_ms`),
+    base_spin_deg_per_s: int(source['base_spin_deg_per_s'], `${path}.base_spin_deg_per_s`),
+    spin_gain_deg_per_s: int(source['spin_gain_deg_per_s'], `${path}.spin_gain_deg_per_s`),
+    max_spin_deg_per_s: int(source['max_spin_deg_per_s'], `${path}.max_spin_deg_per_s`),
+    sweet_spot_deg: int(source['sweet_spot_deg'], `${path}.sweet_spot_deg`),
+    perfect_fraction_pct: int(source['perfect_fraction_pct'], `${path}.perfect_fraction_pct`),
+    wrong_seal_pct: int(source['wrong_seal_pct'], `${path}.wrong_seal_pct`),
+    trace_target_pct: int(source['trace_target_pct'], `${path}.trace_target_pct`),
+    completion_bonus_points: int(
+      source['completion_bonus_points'],
+      `${path}.completion_bonus_points`,
+    ),
+    points_per_perfect: int(source['points_per_perfect'], `${path}.points_per_perfect`),
+    points_per_good: int(source['points_per_good'], `${path}.points_per_good`),
+    streak_bonus_points: int(source['streak_bonus_points'], `${path}.streak_bonus_points`),
+  };
 }
 
 function parseTiming(raw: unknown, path: string): TimingRules {
@@ -595,6 +781,7 @@ function parseTiming(raw: unknown, path: string): TimingRules {
   const parry = record(source['parry'], `${path}.parry`);
   const feedback = record(source['feedback'], `${path}.feedback`);
   const stage = record(source['stage'], `${path}.stage`);
+  const live = record(source['live'], `${path}.live`);
   return {
     combat_ring: {
       shrink_ms: int(ring['shrink_ms'], `${path}.combat_ring.shrink_ms`),
@@ -618,6 +805,14 @@ function parseTiming(raw: unknown, path: string): TimingRules {
       hero_strike_ms: int(stage['hero_strike_ms'], `${path}.stage.hero_strike_ms`),
       villain_strike_ms: int(stage['villain_strike_ms'], `${path}.stage.villain_strike_ms`),
       turn_gap_ms: int(stage['turn_gap_ms'], `${path}.stage.turn_gap_ms`),
+    },
+    live: {
+      telegraph_ms: int(live['telegraph_ms'], `${path}.live.telegraph_ms`),
+      auto_basic_ms: int(live['auto_basic_ms'], `${path}.live.auto_basic_ms`),
+      hero_ready_gap_ms: int(live['hero_ready_gap_ms'], `${path}.live.hero_ready_gap_ms`),
+      dash_ms: int(live['dash_ms'], `${path}.live.dash_ms`),
+      iframe_ms: int(live['iframe_ms'], `${path}.live.iframe_ms`),
+      note: str(live['note'], `${path}.live.note`),
     },
   };
 }
@@ -733,6 +928,8 @@ function parseCombat(raw: unknown, path: string): CombatRules {
   const synergy = record(source['synergy'], `${path}.synergy`);
   const teamUp = record(source['team_up'], `${path}.team_up`);
   const collapse = record(source['beyonder_collapse'], `${path}.beyonder_collapse`);
+  const defense = record(source['defense'], `${path}.defense`);
+  const hotSwap = record(source['hot_swap'], `${path}.hot_swap`);
   const gainBySlot = record(synergy['gain_by_slot'], `${path}.synergy.gain_by_slot`);
 
   return {
@@ -794,6 +991,25 @@ function parseCombat(raw: unknown, path: string): CombatRules {
       move_id: str(collapse['move_id'], `${path}.beyonder_collapse.move_id`),
       countdown_turns: int(collapse['countdown_turns'], `${path}.beyonder_collapse.countdown_turns`),
       note: parseNote(collapse, `${path}.beyonder_collapse`),
+    },
+    defense: {
+      lanes: int(defense['lanes'], `${path}.defense.lanes`),
+      guard_mitigation_pct: int(
+        defense['guard_mitigation_pct'],
+        `${path}.defense.guard_mitigation_pct`,
+      ),
+      beam_every_n_villain_turns: int(
+        defense['beam_every_n_villain_turns'],
+        `${path}.defense.beam_every_n_villain_turns`,
+      ),
+      beam_reflect_pct: int(defense['beam_reflect_pct'], `${path}.defense.beam_reflect_pct`),
+      beam_reflect_cap: int(defense['beam_reflect_cap'], `${path}.defense.beam_reflect_cap`),
+      note: parseNote(defense, `${path}.defense`),
+    },
+    hot_swap: {
+      charge_grant: int(hotSwap['charge_grant'], `${path}.hot_swap.charge_grant`),
+      cooldown_turns: int(hotSwap['cooldown_turns'], `${path}.hot_swap.cooldown_turns`),
+      note: parseNote(hotSwap, `${path}.hot_swap`),
     },
   };
 }

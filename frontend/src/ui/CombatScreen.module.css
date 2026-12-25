@@ -256,6 +256,20 @@
   cursor: not-allowed;
 }
 
+/* Guard: the defence control sits with the skills but reads as a shield, not a cast. */
+.guard {
+  padding: var(--space-2) var(--space-5);
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  background: var(--arc-cyan);
+  color: var(--ink);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  clip-path: var(--clip-panel-skew);
+}
+
 @media (max-width: 900px) {
   .hud {
     grid-template-columns: minmax(0, 1fr);

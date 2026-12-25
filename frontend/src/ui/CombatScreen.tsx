@@ -1,21 +1,39 @@
 /**
- * The combat stage screen.
+ * The live combat screen.
  *
- * Owns a `CombatStage`, advances it with the real frame clock, and renders it three ways
- * at once: the HUD as DOM (so it is reachable and testable), the rigs and feedback on a
- * canvas, and the input as buttons plus keyboard shortcuts.
+ * Owns a `LiveCombat`, advances it with the real frame clock, and renders it three ways at
+ * once: the HUD as DOM (so it is reachable and testable), the rigs, lanes and telegraphs on
+ * a canvas, and the input as buttons plus keyboard shortcuts.
  *
- * Keyboard: `1` / `2` / `3` pick a skill, `Space` locks the timing ring or parries during
- * the telegraph, and `Escape` leaves the fight. The button labels say the same thing, so
- * the shortcuts are discoverable.
+ * Keyboard: `W` / `S` or the arrow keys dodge up and down, `Space` or `Shift` guards,
+ * `1`–`3` fire the active hero's contract slots, `Q` / `E` / `Tab` hot-swap, `T` fires the
+ * Team-Up, and `Escape` leaves the fight. Clicking or tapping a lane moves the active hero
+ * there. Every button says the same thing, so the shortcuts are discoverable.
+ *
+ * Nothing here decides damage. Every input is offered to `LiveCombat`, which records it as
+ * a replay action and lets the engine accept or refuse it.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AbilitySlot, GameRules } from '../engine/rules';
 import type { SoundEngine } from '../audio/soundEngine';
-import { CombatStage, STAGE_GROUND_Y, STAGE_HERO_X, STAGE_VILLAIN_X } from '../game/stage/combatStage';
-import type { StageResult, StageView } from '../game/stage/combatStage';
-import { RIG_PALETTE, drawRig, glowSprites, hexToRgba } from '../game/vfx/vectorRigs';
+import { computeViewport, toLogicalPoint } from '../engine/canvasViewport';
+import {
+  LIVE_GROUND_Y,
+  LIVE_HERO_X,
+  LIVE_VILLAIN_X,
+  LiveCombat,
+  laneGroundY,
+} from '../game/liveCombat';
+import type { LiveResult, LiveView } from '../game/liveCombat';
+import {
+  RIG_PALETTE,
+  displayFontStack,
+  drawRig,
+  glowSprites,
+  heroRigKind,
+  hexToRgba,
+} from '../game/vfx/vectorRigs';
 import { Meter } from './Meter';
 import { useRafCanvas } from './useRafCanvas';
 import styles from './CombatScreen.module.css';
@@ -25,12 +43,13 @@ export interface CombatScreenProps {
   readonly sound: SoundEngine;
   readonly villainId: string;
   readonly difficultyId: string;
-  readonly heroId: string;
+  /** The whole party, in order. Hot-swap moves between them. */
+  readonly heroIds: readonly string[];
   readonly heroTier: number;
   readonly seed: number;
   readonly matchId?: string;
   readonly sessionToken?: string;
-  readonly onFinished: (result: StageResult, stage: CombatStage) => void;
+  readonly onFinished: (result: LiveResult) => void;
   readonly onAbandon: () => void;
 }
 
@@ -46,6 +65,12 @@ const SLOT_KEYS: Readonly<Record<string, AbilitySlot>> = {
   Numpad3: 'ult',
 };
 
+/** The rig that draws a villain. Only Ultron-Prime ships a rig in this slice. */
+function villainRigKind(villainId: string): 'ultron_prime' {
+  void villainId;
+  return 'ultron_prime';
+}
+
 /** The comic backdrop the fight is staged on. Static geometry, redrawn each frame. */
 function drawBackdrop(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   ctx.fillStyle = RIG_PALETTE.void;
@@ -53,7 +78,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, width: number, height: numb
 
   // Speed lines radiating from the horizon.
   ctx.save();
-  ctx.translate(width / 2, STAGE_GROUND_Y - 190);
+  ctx.translate(width / 2, LIVE_GROUND_Y - 190);
   ctx.fillStyle = hexToRgba(RIG_PALETTE.ultronViolet, 0.16);
   for (let index = 0; index < 26; index += 1) {
     const angle = (index / 26) * Math.PI * 2;
@@ -66,111 +91,109 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, width: number, height: numb
     ctx.fill();
   }
   ctx.restore();
+}
 
-  // Floor.
-  ctx.fillStyle = RIG_PALETTE.gutter;
-  ctx.fillRect(0, STAGE_GROUND_Y, width, height - STAGE_GROUND_Y);
-  ctx.fillStyle = hexToRgba(RIG_PALETTE.cream, 0.2);
-  ctx.fillRect(0, STAGE_GROUND_Y, width, 3);
+/** One lane's floor band, its telegraph warning, and the hero's ground line. */
+function drawLane(
+  ctx: CanvasRenderingContext2D,
+  lane: number,
+  lanes: number,
+  view: LiveView,
+): void {
+  const y = laneGroundY(lane, lanes);
+  const bandHeight = 150 / Math.max(1, lanes - 1);
+  const top = y - bandHeight / 2;
+
+  const warned = view.telegraph.active && view.telegraph.lane === lane;
+  if (warned) {
+    const colour = view.telegraph.beam ? RIG_PALETTE.perfectGold : RIG_PALETTE.ultronCrimson;
+    ctx.fillStyle = hexToRgba(colour, 0.18 + 0.22 * view.telegraph.progress);
+    ctx.fillRect(0, top, 1280, bandHeight);
+    ctx.fillStyle = hexToRgba(colour, 0.9);
+    ctx.fillRect(0, y - 3, 1280, 6);
+  }
+
+  ctx.fillStyle = hexToRgba(RIG_PALETTE.cream, warned ? 0.5 : 0.2);
+  ctx.fillRect(0, y, 1280, 2);
+
+  if (warned) {
+    ctx.font = `54px ${displayFontStack()}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = RIG_PALETTE.ink;
+    const label = view.telegraph.beam ? 'REFLECT!' : 'DODGE!';
+    ctx.strokeText(label, 640, y - 26);
+    ctx.fillStyle = view.telegraph.beam ? RIG_PALETTE.perfectGold : RIG_PALETTE.ultronCrimson;
+    ctx.fillText(label, 640, y - 26);
+  }
 }
 
 export function CombatScreen(props: CombatScreenProps) {
-  const { rules, sound, villainId, difficultyId, heroId, heroTier, seed } = props;
-  const stage = useMemo(
+  const { rules, sound, villainId, difficultyId, heroIds, heroTier, seed } = props;
+  const combat = useMemo(
     () =>
-      new CombatStage({
+      new LiveCombat({
         rules,
         sound,
-        setup: { villainId, difficultyId, heroId, heroTier, seed },
+        setup: { villainId, difficultyId, heroIds, heroTier, seed },
         ...(props.matchId === undefined ? {} : { matchId: props.matchId }),
         ...(props.sessionToken === undefined ? {} : { sessionToken: props.sessionToken }),
       }),
-    [rules, sound, villainId, difficultyId, heroId, heroTier, seed, props.matchId, props.sessionToken],
+    [rules, sound, villainId, difficultyId, heroIds, heroTier, seed, props.matchId, props.sessionToken],
   );
 
-  const [view, setView] = useState<StageView>(() => stage.view());
+  const [view, setView] = useState<LiveView>(() => combat.view());
   const finishedRef = useRef(false);
   const lastRef = useRef<number | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // Held in a ref so a parent re-render cannot restart the stage clock mid-fight.
   const onFinishedRef = useRef(props.onFinished);
   onFinishedRef.current = props.onFinished;
 
-  useEffect(() => {
-    const unsubscribe = stage.subscribe((next) => {
-      setView(next);
-    });
-    return unsubscribe;
-  }, [stage]);
+  useEffect(() => combat.subscribe(setView), [combat]);
 
   const { ref } = useRafCanvas((ctx) => {
-    const current = stage.view();
-    const shake = stage.vfx.shakeOffset;
+    const current = combat.view();
+    const lanes = current.lanes;
+    const shake = combat.vfx.shakeOffset;
     ctx.save();
     ctx.translate(shake.x, shake.y);
     drawBackdrop(ctx, 1280, 720);
+    for (let lane = 0; lane < lanes; lane += 1) {
+      drawLane(ctx, lane, lanes, current);
+    }
 
-    drawRig(ctx, 'iron_man_mk85', current.heroPose, { x: STAGE_HERO_X, y: STAGE_GROUND_Y, scale: 1.35 }, glowSprites());
-    drawRig(
-      ctx,
-      'ultron_prime',
-      current.villainPose,
-      { x: STAGE_VILLAIN_X, y: STAGE_GROUND_Y, scale: 1.4, facing: -1 },
-      glowSprites(),
-    );
-    current.dronePoses.forEach((pose, index) => {
+    // Heroes stand on their lane's ground line, easing across during a dash.
+    current.heroes.forEach((hero) => {
+      const from = laneGroundY(hero.fromLane, lanes);
+      const to = laneGroundY(hero.lane, lanes);
+      const y = from + (to - from) * hero.dash;
       drawRig(
         ctx,
-        'repair_drone',
-        pose,
-        { x: STAGE_VILLAIN_X - 130 + index * 190, y: STAGE_GROUND_Y - 210 - index * 30, scale: 0.9, facing: -1 },
+        heroRigKind(hero.hero_id),
+        hero.pose,
+        { x: LIVE_HERO_X - hero.index * 90, y, scale: hero.active ? 1.35 : 1.15 },
         glowSprites(),
       );
+      if (hero.guarding) {
+        ctx.beginPath();
+        ctx.arc(LIVE_HERO_X - hero.index * 90, y - 130, 90, 0, Math.PI * 2);
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = RIG_PALETTE.arcCyan;
+        ctx.stroke();
+      }
     });
 
-    // The timing ring closes on the hero; the parry telegraph sparks on the villain.
-    if (current.ring.active) {
-      const radius = 120 - 78 * current.ring.progress;
-      ctx.beginPath();
-      ctx.arc(STAGE_HERO_X + 40, STAGE_GROUND_Y - 150, radius, 0, Math.PI * 2);
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = RIG_PALETTE.ink;
-      ctx.stroke();
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = RIG_PALETTE.perfectGold;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(STAGE_HERO_X + 40, STAGE_GROUND_Y - 150, 42, 0, Math.PI * 2);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = RIG_PALETTE.cream;
-      ctx.stroke();
-    }
-    if (current.parry.active) {
-      const flare = 10 + 26 * current.parry.progress;
-      ctx.beginPath();
-      for (let index = 0; index < 16; index += 1) {
-        const angle = (index / 16) * Math.PI * 2;
-        const radius = index % 2 === 0 ? flare : flare * 0.4;
-        const x = STAGE_VILLAIN_X - 90 + Math.cos(angle) * radius;
-        const y = STAGE_GROUND_Y - 160 + Math.sin(angle) * radius;
-        if (index === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          ctx.lineTo(x, y);
-        }
-      }
-      ctx.closePath();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = RIG_PALETTE.ink;
-      ctx.stroke();
-      ctx.fillStyle = current.parry.resolved
-        ? current.parry.grade === 'miss'
-          ? RIG_PALETTE.missRed
-          : RIG_PALETTE.perfectGold
-        : RIG_PALETTE.ultronCrimson;
-      ctx.fill();
-    }
+    drawRig(
+      ctx,
+      villainRigKind(villainId),
+      current.villain.pose,
+      { x: LIVE_VILLAIN_X, y: LIVE_GROUND_Y, scale: 1.4, facing: -1 },
+      glowSprites(),
+    );
 
-    stage.vfx.draw(ctx);
+    combat.vfx.draw(ctx);
     ctx.restore();
   });
 
@@ -182,12 +205,12 @@ export function CombatScreen(props: CombatScreenProps) {
       const last = lastRef.current;
       lastRef.current = now;
       if (last !== null) {
-        stage.update(Math.min(MAX_FRAME_MS, Math.max(0, now - last)));
+        combat.update(Math.min(MAX_FRAME_MS, Math.max(0, now - last)));
         if (!finishedRef.current) {
-          const result = stage.getResult();
+          const result = combat.getResult();
           if (result !== null) {
             finishedRef.current = true;
-            onFinishedRef.current(result, stage);
+            onFinishedRef.current(result);
           }
         }
       }
@@ -198,87 +221,148 @@ export function CombatScreen(props: CombatScreenProps) {
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [stage]);
+  }, [combat]);
 
-  const choose = useCallback(
+  const cast = useCallback(
     (slot: AbilitySlot) => {
-      if (stage.choose(slot)) {
-        setView(stage.view());
-      }
+      combat.cast(slot);
     },
-    [stage],
+    [combat],
   );
 
-  const act = useCallback(() => {
-    if (stage.lockRing() || stage.parry()) {
-      setView(stage.view());
-    }
-  }, [stage]);
+  // A pointer on the canvas is a lane choice: the nearest ground line wins.
+  const pickLane = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (canvas === null) {
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const viewport = computeViewport(
+        rect.width || 1,
+        rect.height || 1,
+        window.devicePixelRatio || 1,
+      );
+      const point = toLogicalPoint(
+        viewport,
+        (event.clientX - rect.left) * viewport.pixel_ratio,
+        (event.clientY - rect.top) * viewport.pixel_ratio,
+      );
+      const lanes = combat.view().lanes;
+      let best = 0;
+      for (let lane = 1; lane < lanes; lane += 1) {
+        if (
+          Math.abs(laneGroundY(lane, lanes) - point.y) < Math.abs(laneGroundY(best, lanes) - point.y)
+        ) {
+          best = lane;
+        }
+      }
+      combat.setLane(best);
+    },
+    [combat],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.code === 'Space' || event.code === 'Enter') {
+      if (event.code === 'Escape') {
+        props.onAbandon();
+        return;
+      }
+      if (event.code === 'KeyW' || event.code === 'ArrowUp') {
         event.preventDefault();
-        act();
+        combat.dodge(-1);
+        return;
+      }
+      if (event.code === 'KeyS' || event.code === 'ArrowDown') {
+        event.preventDefault();
+        combat.dodge(1);
+        return;
+      }
+      if (event.code === 'Space' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+        event.preventDefault();
+        combat.guard();
+        return;
+      }
+      if (event.code === 'KeyQ') {
+        combat.swapNext(-1);
+        return;
+      }
+      if (event.code === 'KeyE' || event.code === 'Tab') {
+        event.preventDefault();
+        combat.swapNext(1);
+        return;
+      }
+      if (event.code === 'KeyT') {
+        combat.teamUp();
         return;
       }
       const slot = SLOT_KEYS[event.code];
       if (slot !== undefined) {
-        choose(slot);
+        cast(slot);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [act, choose]);
+  }, [cast, combat, props]);
 
-  const heroShare = view.hero.hp / view.hero.max_hp;
+  const active = view.heroes[view.activeHeroIndex];
   const villainShare = view.villain.hp / view.villain.max_hp;
 
   return (
     <section className={styles.screen} aria-labelledby="combat-heading">
       <h1 id="combat-heading" className="visually-hidden">
-        {view.hero.name} versus {view.villain.name}
+        {view.heroes.map((hero) => hero.name).join(', ')} versus {view.villain.name}
       </h1>
 
-      {/* Top CTB turn bar: the projected order, current actor first. */}
+      {/* The projected turn order, current actor first. CTB still picks who acts. */}
       <ol className={styles.turnBar} aria-label="Turn order" data-testid="turn-bar">
-        {view.queue.map((slot, index) => (
-          <li
-            key={`${slot.actorId}-${String(index)}`}
-            className={`${styles.turnSlot} ${slot.side === 'enemy' ? styles.enemy : styles.party} ${
-              slot.current ? styles.current : ''
-            }`}
-          >
-            {slot.side === 'enemy' ? view.villain.name : view.hero.name}
-          </li>
-        ))}
+        {view.queue.map((slot, index) => {
+          const hero = view.heroes.find((entry) => entry.id === slot.actorId);
+          return (
+            <li
+              key={`${slot.actorId}-${String(index)}`}
+              className={`${styles.turnSlot} ${slot.side === 'enemy' ? styles.enemy : styles.party} ${
+                slot.current ? styles.current : ''
+              }`}
+            >
+              {slot.side === 'enemy' ? view.villain.name : (hero?.name ?? slot.actorId)}
+            </li>
+          );
+        })}
       </ol>
 
       <div className={styles.hud}>
         <div className={`comic-panel ${styles.card}`}>
-          <p className="comic-caption">{view.hero.name}</p>
+          <p className="comic-caption">
+            {active?.name ?? 'Party'}
+            {active?.guarding === true ? ' — GUARDING' : ''}
+          </p>
           <Meter
             label="HP"
             tone="hp"
-            value={view.hero.hp}
-            max={view.hero.max_hp}
-            text={`${String(view.hero.hp)} / ${String(view.hero.max_hp)}`}
+            value={active?.hp ?? 0}
+            max={active?.max_hp ?? 1}
+            text={`${String(active?.hp ?? 0)} / ${String(active?.max_hp ?? 0)}`}
             testId="hero-hp"
           />
           <Meter
             label="Energy"
             tone="energy"
-            value={view.hero.energy}
-            max={view.hero.energy_max}
-            text={`${String(view.hero.energy)} / ${String(view.hero.energy_max)}`}
+            value={active?.energy ?? 0}
+            max={active?.energy_max ?? 1}
+            text={`${String(active?.energy ?? 0)} / ${String(active?.energy_max ?? 0)}`}
             testId="hero-energy"
           />
-          <p className={styles.statLine}>
-            ATK {view.hero.atk} · DEF {view.hero.def} · SPD {view.hero.spd} · CRIT {view.hero.crit}%
-          </p>
-          {heroShare < 0.3 && <p className={styles.warn}>Armor integrity critical</p>}
+          <Meter
+            label="Team-Up"
+            tone="shield"
+            value={view.synergy}
+            max={view.synergy_max}
+            text={`${String(view.synergy)} / ${String(view.synergy_max)}`}
+            testId="synergy-gauge"
+          />
         </div>
 
         <div className={`comic-panel ${styles.card}`}>
@@ -317,23 +401,21 @@ export function CombatScreen(props: CombatScreenProps) {
       </div>
 
       <div className={styles.stage}>
-        <canvas ref={ref} className={styles.canvas} aria-hidden="true" />
+        <canvas
+          ref={(node) => {
+            canvasRef.current = node;
+            ref.current = node;
+          }}
+          className={styles.canvas}
+          aria-hidden="true"
+          data-testid="combat-canvas"
+          onPointerDown={pickLane}
+        />
 
         {view.banner !== null && (
           <p className={styles.banner} data-testid="combat-banner" aria-live="polite">
             {view.banner}
           </p>
-        )}
-
-        {view.ring.active && (
-          <p className={`${styles.prompt} ${styles.ringPrompt}`} data-testid="ring-prompt">
-            Press Space to lock the ring
-          </p>
-        )}
-        {view.parry.active && !view.parry.resolved && (
-          <button type="button" className={styles.prompt} data-testid="parry-prompt" onClick={act}>
-            PARRY!
-          </button>
         )}
 
         <ul className={styles.log} aria-label="Combat log">
@@ -351,7 +433,7 @@ export function CombatScreen(props: CombatScreenProps) {
             className={styles.skill}
             disabled={!button.enabled}
             onClick={() => {
-              choose(button.slot);
+              cast(button.slot);
             }}
             data-testid={`skill-${button.slot}`}
           >
@@ -368,12 +450,38 @@ export function CombatScreen(props: CombatScreenProps) {
         ))}
         <button
           type="button"
-          className={styles.lock}
-          onClick={act}
-          disabled={!view.ring.active && !(view.parry.active && !view.parry.resolved)}
-          data-testid="combat-lock"
+          className={styles.guard}
+          onClick={() => {
+            combat.guard();
+          }}
+          data-testid="combat-guard"
         >
-          Space
+          Guard · Space
+        </button>
+        <button
+          type="button"
+          className={styles.skill}
+          disabled={!view.teamUpReady}
+          onClick={() => {
+            combat.teamUp();
+          }}
+          data-testid="combat-team-up"
+        >
+          <span className={styles.skillKey}>T</span>
+          <span className={styles.skillName}>{view.teamUpName ?? 'Team-Up'}</span>
+          <span className={styles.skillMeta}>Synergy</span>
+        </button>
+        <button
+          type="button"
+          className={styles.skill}
+          onClick={() => {
+            combat.swapNext(1);
+          }}
+          data-testid="combat-swap"
+        >
+          <span className={styles.skillKey}>E</span>
+          <span className={styles.skillName}>Hot-swap</span>
+          <span className={styles.skillMeta}>Free interrupt</span>
         </button>
         <button type="button" className="comic-button comic-button--ghost" onClick={props.onAbandon}>
           Retreat

@@ -274,6 +274,10 @@ class HeroState:
     reflect_cap: int
     cooldowns: dict[str, int]
     perk_id: str
+    #: Lane the hero stands in, or ``None`` while they have never been placed in one.
+    lane: int | None
+    #: True while the hero is guarding; cleared when the villain's next turn resolves.
+    guarding: bool
 
 
 @dataclass(frozen=True)
@@ -320,6 +324,10 @@ class FightState:
     status: str
     damage_taken: bool
     pending_phase_transition: bool
+    #: How many of the villain's turns have actually struck, which fixes the lane and beam.
+    villain_strikes: int
+    #: Turns left before another hot-swap may be used.
+    hot_swap_cooldown: int
 
 
 def create_fight(
@@ -365,6 +373,8 @@ def create_fight(
                 reflect_cap=0,
                 cooldowns={"basic": 0, "skill": 0, "ult": 0},
                 perk_id=_mapping(hero["s_rank_perk"], "perk")["id"],
+                lane=None,
+                guarding=False,
             )
         )
 
@@ -382,6 +392,8 @@ def create_fight(
         status="ongoing",
         damage_taken=False,
         pending_phase_transition=False,
+        villain_strikes=0,
+        hot_swap_cooldown=0,
     )
 
 
@@ -457,7 +469,13 @@ def advance_to_next_actor(state: FightState) -> tuple[FightState, str]:
         villain = next((actor for actor in advanced if isinstance(actor, VillainState)), None)
 
         return (
-            replace(state, turn=state.turn + 1, heroes=heroes, villain=villain or state.villain),
+            replace(
+                state,
+                turn=state.turn + 1,
+                heroes=heroes,
+                villain=villain or state.villain,
+                hot_swap_cooldown=max(0, state.hot_swap_cooldown - 1),
+            ),
             ready.id,
         )
 
@@ -522,6 +540,92 @@ def current_villain_move(state: FightState) -> dict[str, Any]:
 def is_broken(state: FightState) -> bool:
     """A Broken villain is staggered: it takes break damage and loses its next turn."""
     return state.villain.stagger_turns > 0
+
+
+def can_hot_swap(state: FightState, hero_id: str) -> bool:
+    """Whether a hero may be hot-swapped in right now."""
+    if state.status != "ongoing" or state.pending_phase_transition:
+        return False
+    if state.hot_swap_cooldown > 0:
+        return False
+    hero = next((entry for entry in state.heroes if entry.id == hero_id), None)
+    return hero is not None and hero.hp > 0
+
+
+def perform_hot_swap(state: FightState, hero_id: str) -> tuple[FightState, list[Event]]:
+    """Hot-swap a hero in: a free interrupt that makes the queue pick them next."""
+    if not can_hot_swap(state, hero_id):
+        raise EngineError(f"hot-swap to {hero_id} is not available")
+    swap = _mapping(state.rules["combat"]["hot_swap"], "hot_swap")
+    grant = _int_field(swap, "charge_grant", "hot_swap")
+    working = replace(
+        state,
+        heroes=tuple(
+            replace(hero, charge=max(hero.charge, grant)) if hero.id == hero_id else hero
+            for hero in state.heroes
+        ),
+        hot_swap_cooldown=_int_field(swap, "cooldown_turns", "hot_swap"),
+    )
+    return working, [{"type": "hot_swapped", "target_id": hero_id}]
+
+
+def perform_lane_change(
+    state: FightState, hero_id: str, lane: int
+) -> tuple[FightState, list[Event]]:
+    """Move a hero into a lane. A free interrupt: it consumes no turn."""
+    if state.status != "ongoing":
+        raise EngineError("the fight is over")
+    lanes = _int_field(_mapping(state.rules["combat"]["defense"], "defense"), "lanes", "defense")
+    if isinstance(lane, bool) or not isinstance(lane, int) or not 0 <= lane < lanes:
+        raise EngineError(f"lane must be an integer in 0..{lanes - 1}, got {lane!r}")
+    hero = next((entry for entry in state.heroes if entry.id == hero_id), None)
+    if hero is None:
+        raise EngineError(f"unknown combatant {hero_id}")
+    if hero.hp <= 0:
+        raise EngineError(f"{hero_id} is down")
+    working = replace(
+        state,
+        heroes=tuple(
+            replace(entry, lane=lane, guarding=False) if entry.id == hero_id else entry
+            for entry in state.heroes
+        ),
+    )
+    return working, [{"type": "lane_changed", "target_id": hero_id, "lane": lane}]
+
+
+def perform_guard(state: FightState, hero_id: str) -> tuple[FightState, list[Event]]:
+    """Raise a guard that lasts until the villain's next turn resolves."""
+    if state.status != "ongoing":
+        raise EngineError("the fight is over")
+    hero = next((entry for entry in state.heroes if entry.id == hero_id), None)
+    if hero is None:
+        raise EngineError(f"unknown combatant {hero_id}")
+    if hero.hp <= 0:
+        raise EngineError(f"{hero_id} is down")
+    working = replace(
+        state,
+        heroes=tuple(
+            replace(entry, guarding=True) if entry.id == hero_id else entry
+            for entry in state.heroes
+        ),
+    )
+    return working, [{"type": "guard_raised", "target_id": hero_id}]
+
+
+def next_strike_lane(state: FightState) -> int:
+    """The lane the villain's next strike lands in. Derived, never drawn."""
+    lanes = _int_field(_mapping(state.rules["combat"]["defense"], "defense"), "lanes", "defense")
+    return state.villain_strikes % lanes
+
+
+def next_strike_is_beam(state: FightState) -> bool:
+    """Whether the villain's next strike is a gold beam a guard can reflect."""
+    every = _int_field(
+        _mapping(state.rules["combat"]["defense"], "defense"),
+        "beam_every_n_villain_turns",
+        "defense",
+    )
+    return (state.villain_strikes + 1) % every == 0
 
 
 # --- Actions ---------------------------------------------------------------
@@ -643,14 +747,35 @@ def perform_villain_action(state: FightState) -> tuple[FightState, list[Event]]:
             state, villain=replace(state.villain, stagger_turns=state.villain.stagger_turns - 1)
         )
         events.append({"type": "stagger_ended", "target_id": state.villain.id})
-        return _settle(_end_villain_turn(next_state, events), events)
+        return _settle(_end_villain_turn(_clear_guards(next_state), events), events)
 
     villain = find_villain(state.rules, state.villain.villain_id)
     if villain is None:
         raise EngineError(f"unknown villain {state.villain.villain_id}")
 
-    working = _baron_strike(state, events) if villain["baron"] else _phase_move(state, events)
-    return _settle(_end_villain_turn(working, events), events)
+    # The lane and the beam are read before the counter advances, so the telegraph the
+    # stage showed is exactly the strike the engine resolves.
+    lane = next_strike_lane(state)
+    beam = next_strike_is_beam(state)
+    strike = replace(state, villain_strikes=state.villain_strikes + 1)
+    working = (
+        _baron_strike(strike, events, lane, beam)
+        if villain["baron"]
+        else _phase_move(strike, events, lane, beam)
+    )
+    return _settle(_end_villain_turn(_clear_guards(working), events), events)
+
+
+def _clear_guards(state: FightState) -> FightState:
+    """A guard lasts exactly one villain turn, so it comes down as that turn ends."""
+    if not any(hero.guarding for hero in state.heroes):
+        return state
+    return replace(
+        state,
+        heroes=tuple(
+            replace(hero, guarding=False) if hero.guarding else hero for hero in state.heroes
+        ),
+    )
 
 
 def complete_phase_transition(state: FightState) -> FightState:
@@ -808,7 +933,7 @@ def _spend_ability(
     return replace(state, heroes=tuple(spend(hero) for hero in state.heroes))
 
 
-def _baron_strike(state: FightState, events: list[Event]) -> FightState:
+def _baron_strike(state: FightState, events: list[Event], lane: int, beam: bool) -> FightState:
     attack = _mapping(state.rules["combat"]["villain_attack"], "villain_attack")
     power_pct = _int_field(attack, "baron_power_pct", "villain_attack")
     if _as_str(attack["baron_target"], "villain_attack.baron_target") == "all":
@@ -818,11 +943,11 @@ def _baron_strike(state: FightState, events: list[Event]) -> FightState:
 
     working = state
     for target in targets:
-        working = _villain_hit(working, target, power_pct, events)
+        working = _villain_hit(working, target, power_pct, events, False, lane, beam)
     return working
 
 
-def _phase_move(state: FightState, events: list[Event]) -> FightState:
+def _phase_move(state: FightState, events: list[Event], lane: int, beam: bool) -> FightState:
     move = current_villain_move(state)
     collapse = _mapping(state.rules["combat"]["beyonder_collapse"], "beyonder_collapse")
 
@@ -833,7 +958,9 @@ def _phase_move(state: FightState, events: list[Event]) -> FightState:
             targets = _pick_hero_target(state)
         working = state
         for target in targets:
-            working = _villain_hit(working, target, _int_field(move, "power_pct", "move"), events)
+            working = _villain_hit(
+                working, target, _int_field(move, "power_pct", "move"), events, False, lane, beam
+            )
         return replace(
             working, villain=replace(working.villain, move_index=working.villain.move_index + 1)
         )
@@ -851,7 +978,9 @@ def _phase_move(state: FightState, events: list[Event]) -> FightState:
     working = replace(state, villain=replace(state.villain, collapse_countdown=None))
     total = 0
     for target in [hero for hero in working.heroes if hero.hp > 0]:
-        working = _villain_hit(working, target, _int_field(move, "power_pct", "move"), events, True)
+        working = _villain_hit(
+            working, target, _int_field(move, "power_pct", "move"), events, True, lane, beam
+        )
         total += _last_damage_to(target.id, events)
     events.append({"type": "collapse_resolved", "damage": total})
     return working
@@ -883,7 +1012,16 @@ def _villain_hit(
     power_pct: int,
     events: list[Event],
     unblockable: bool = False,
+    lane: int = -1,
+    beam: bool = False,
 ) -> FightState:
+    # A hero who has been placed in a lane and is standing somewhere else has dodged. A
+    # hero who was never placed is outside the lane system and is hit exactly as before,
+    # so a replay that records no defence resolves the way it always did.
+    if lane >= 0 and target.lane is not None and target.lane != lane:
+        events.append({"type": "dodged", "target_id": target.id, "lane": target.lane})
+        return state
+
     prng, _value, crit = next_percent(state.prng, _clamp_percent(state.villain.crit))
     working = replace(state, prng=prng)
 
@@ -903,8 +1041,21 @@ def _villain_hit(
         break_mult_pct=_int_field(constants, "break_mult_pct", "constants"),
     )
 
-    blocked = 0 if unblockable else min(target.shield, damage)
-    hp_damage = damage - blocked
+    # A guard cuts the strike before shields are consulted.
+    defense = _mapping(working.rules["combat"]["defense"], "defense")
+    guarded = target.guarding
+    if guarded:
+        mitigation = _int_field(defense, "guard_mitigation_pct", "defense")
+        after_guard = damage * (100 - mitigation) // 100
+    else:
+        after_guard = damage
+    blocked = 0 if unblockable else min(target.shield, after_guard)
+    hp_damage = after_guard - blocked
+    if guarded:
+        events.append({"type": "guarded", "target_id": target.id, "amount": damage - after_guard})
+    if beam:
+        events.append({"type": "beam_fired", "lane": lane})
+
     hero = replace(target, hp=max(0, target.hp - hp_damage), shield=target.shield - blocked)
 
     events.append(
@@ -928,11 +1079,22 @@ def _villain_hit(
         reflect_pct += _as_int(perk.get("reflect_pct", 0), "perk.reflect_pct")
         reflect_cap = max(reflect_cap, _as_int(perk.get("reflect_cap", 0), "perk.reflect_cap"))
 
+    # A guarded beam reflects from the same mitigated base as any other ward.
+    beam_reflect = 0
+    if guarded and beam:
+        beam_reflect = _int_field(defense, "beam_reflect_pct", "defense")
+        reflect_pct += beam_reflect
+        reflect_cap = max(reflect_cap, _int_field(defense, "beam_reflect_cap", "defense"))
+
     if reflect_pct > 0 and not villain.invulnerable:
         reflected = calc_cap_reflect(calc_mitigated(damage, target.def_), reflect_pct, reflect_cap)
         if reflected > 0:
             villain = replace(villain, hp=max(0, villain.hp - reflected))
             events.append({"type": "reflected", "target_id": villain.id, "amount": reflected})
+            if beam_reflect > 0:
+                events.append(
+                    {"type": "beam_reflected", "target_id": villain.id, "amount": reflected}
+                )
 
     working = replace(
         working,

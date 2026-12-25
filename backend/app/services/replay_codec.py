@@ -27,6 +27,12 @@ _ABILITY_TOKEN: Final = re.compile(r"^a(\d+)([012])$")
 _TEAM_UP_TOKEN: Final = re.compile(r"^t(\d+):([a-z0-9_]+)$")
 _HERO_ENTRY: Final = re.compile(r"^([a-z0-9_]+):(\d+)$")
 
+# Live-combat interrupts. Each token shape is disjoint from the ability and team-up
+# tokens above, so a decoder can never confuse one decision for another.
+_LANE_TOKEN: Final = re.compile(r"^l(\d+):(\d+)$")
+_GUARD_TOKEN: Final = re.compile(r"^g(\d+)$")
+_SWAP_TOKEN: Final = re.compile(r"^s(\d+)$")
+
 
 class ReplayError(ValueError):
     """A replay could not be decoded, or does not match the engine."""
@@ -82,6 +88,12 @@ def _encode_action(action: dict[str, Any]) -> str:
         return f"a{action['hero']}{_SLOT_INDEX[slot]}"
     if kind == "team_up":
         return f"t{action['hero']}:{action['synergy_id']}"
+    if kind == "lane":
+        return f"l{action['hero']}:{action['lane']}"
+    if kind == "guard":
+        return f"g{action['hero']}"
+    if kind == "swap":
+        return f"s{action['hero']}"
     raise ReplayError(f"unknown action kind {kind!r}")
 
 
@@ -105,7 +117,27 @@ def _decode_action(token: str) -> dict[str, Any]:
             "synergy_id": team_up.group(2),
         }
 
+    live = _decode_live_action(token)
+    if live is not None:
+        return live
     raise ReplayError(f"bad action token {token}")
+
+
+def _decode_live_action(token: str) -> dict[str, Any] | None:
+    """Decode a lane, guard or hot-swap token, or return ``None``."""
+    lane = _LANE_TOKEN.match(token)
+    if lane is not None:
+        return {"kind": "lane", "hero": int(lane.group(1)), "lane": int(lane.group(2))}
+
+    guard = _GUARD_TOKEN.match(token)
+    if guard is not None:
+        return {"kind": "guard", "hero": int(guard.group(1))}
+
+    swap = _SWAP_TOKEN.match(token)
+    if swap is not None:
+        return {"kind": "swap", "hero": int(swap.group(1))}
+
+    return None
 
 
 def decode_replay(text: str) -> Replay:

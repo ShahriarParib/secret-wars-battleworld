@@ -31,6 +31,15 @@
   --perfect-gold: #ffd24a;
   --good-green: #4ade80;
   --miss-red: #f87171;
+  /* Hero accents beyond the Iron Man / Ultron pair: Cap's blues and shield steel,
+     Thor's armour steel and cape, and Strange's cloak and eldritch gold. */
+  --cap-blue: #2a5bd7;
+  --cap-blue-dark: #16337f;
+  --shield-silver: #c9d3e6;
+  --thor-steel: #7e93bd;
+  --thor-cape: #9b1b30;
+  --strange-cloak: #b83a1e;
+  --eldritch-gold: #ffc94a;
 
   /* --- Surfaces ----------------------------------------------------------- */
   --panel-bg: #12162a;

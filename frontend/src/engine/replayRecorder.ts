@@ -19,7 +19,10 @@ import {
   advanceToNextActor,
   completePhaseTransition,
   createFight,
+  performGuard,
+  performHotSwap,
   performHeroAction,
+  performLaneChange,
   performTeamUp,
   performVillainAction,
 } from './combatEngine';
@@ -63,6 +66,9 @@ export interface ReplaySetup {
 export type ReplayAction =
   | { readonly kind: 'ability'; readonly hero: number; readonly slot: AbilitySlot }
   | { readonly kind: 'team_up'; readonly hero: number; readonly synergy_id: string }
+  | { readonly kind: 'lane'; readonly hero: number; readonly lane: number }
+  | { readonly kind: 'guard'; readonly hero: number }
+  | { readonly kind: 'swap'; readonly hero: number }
   | { readonly kind: 'villain' }
   | { readonly kind: 'phase_complete' };
 
@@ -121,6 +127,15 @@ export function applyAction(state: FightState, action: ReplayAction): FightResul
 
     case 'team_up':
       return performTeamUp(state, action.synergy_id, heroIdAt(state, action.hero));
+
+    case 'lane':
+      return performLaneChange(state, heroIdAt(state, action.hero), action.lane);
+
+    case 'guard':
+      return performGuard(state, heroIdAt(state, action.hero));
+
+    case 'swap':
+      return performHotSwap(state, heroIdAt(state, action.hero));
 
     case 'ability': {
       const advanced = advanceToNextActor(state);
@@ -195,6 +210,12 @@ function encodeAction(action: ReplayAction): string {
       return `a${action.hero}${SLOT_INDEX[action.slot]}`;
     case 'team_up':
       return `t${action.hero}:${action.synergy_id}`;
+    case 'lane':
+      return `l${action.hero}:${action.lane}`;
+    case 'guard':
+      return `g${action.hero}`;
+    case 'swap':
+      return `s${action.hero}`;
     case 'villain':
       return 'v';
     case 'phase_complete':
@@ -222,6 +243,21 @@ function decodeAction(token: string): ReplayAction {
   const teamUp = /^t(\d+):([a-z0-9_]+)$/.exec(token);
   if (teamUp !== null) {
     return { kind: 'team_up', hero: Number(teamUp[1]), synergy_id: teamUp[2] ?? '' };
+  }
+
+  const lane = /^l(\d+):(\d+)$/.exec(token);
+  if (lane !== null) {
+    return { kind: 'lane', hero: Number(lane[1]), lane: Number(lane[2]) };
+  }
+
+  const guard = /^g(\d+)$/.exec(token);
+  if (guard !== null) {
+    return { kind: 'guard', hero: Number(guard[1]) };
+  }
+
+  const swap = /^s(\d+)$/.exec(token);
+  if (swap !== null) {
+    return { kind: 'swap', hero: Number(swap[1]) };
   }
 
   throw new ReplayError(`bad action token ${token}`);

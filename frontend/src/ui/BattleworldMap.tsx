@@ -1,17 +1,17 @@
 /**
- * Battleworld map: the starter slice of the campaign.
+ * Battleworld map: the campaign's nodes.
  *
- * Three nodes are live in this slice — the Iron Man trial, the Ultron-Prime domain, and the
- * sealed Doomstadt dome as a preview. The other Barons and the other three trials are shown
- * as locked panels so the shape of the campaign is visible without pretending they are
- * playable. The Doomstadt lock reads its message from the contract, and the gate is
- * evaluated by the engine's own `isDoomstadtUnlocked`, so the map can never disagree with
- * what a fight will allow.
+ * Every hero trial the contract ships is playable. The Ultron-Prime domain is the fight
+ * this slice ships; the other Barons and the Doomstadt dome show as locked panels, so the
+ * shape of the campaign is visible without pretending they are playable. The Doomstadt
+ * lock reads its message from the contract and the gate is evaluated by the engine's own
+ * `isDoomstadtUnlocked`, so the map can never disagree with what a fight will allow.
  */
 
 import type { GameRules } from '../engine/rules';
 import { isDoomstadtUnlocked, missingBarons } from '../engine/rules';
 import { doomstadtLockMessage } from '../engine/stateMachine';
+import { playableTrialIds, trialModule } from '../game/trials';
 import styles from './BattleworldMap.module.css';
 
 export interface BattleworldMapProps {
@@ -33,7 +33,7 @@ export function BattleworldMap({
   onBack,
   notice,
 }: BattleworldMapProps) {
-  const trial = rules.trials.find((entry) => entry.arc !== undefined);
+  const trials = rules.trials.filter((trial) => playableTrialIds(rules.trials).includes(trial.id));
   const barons = rules.villains.filter((villain) => villain.baron);
   const doom = rules.villains.find((villain) => !villain.baron);
   const unlocked = isDoomstadtUnlocked(rules, defeatedBaronIds);
@@ -49,8 +49,8 @@ export function BattleworldMap({
           The domains await
         </h1>
         <p className={styles.lede}>
-          Clear the trial to earn your stripes, then take the fight to Ultron-Prime. The dome
-          opens when every Baron has fallen.
+          Clear a trial to earn your stripes, then take the fight to Ultron-Prime. The dome opens
+          when every Baron has fallen.
         </p>
       </header>
 
@@ -61,39 +61,37 @@ export function BattleworldMap({
       )}
 
       <div className={styles.grid}>
-        <article className={`comic-panel halftone-corners ${styles.node}`}>
-          <p className="comic-caption">Trial</p>
-          <h2 className={styles.nodeTitle}>{trial?.name ?? 'Arc Calibration'}</h2>
-          <p className={styles.nodeBody}>
-            Mark 85 arc reactor calibration. Three arcs, one gold sweet spot, thirty seconds.
-          </p>
-          <dl className={styles.stats}>
-            <div>
-              <dt>Rank S</dt>
-              <dd>{trial?.rank_cutoffs.S ?? 0}</dd>
-            </div>
-            <div>
-              <dt>Rank A</dt>
-              <dd>{trial?.rank_cutoffs.A ?? 0}</dd>
-            </div>
-            <div>
-              <dt>Rank B</dt>
-              <dd>{trial?.rank_cutoffs.B ?? 0}</dd>
-            </div>
-          </dl>
-          <button
-            type="button"
-            className="comic-button"
-            disabled={trial === undefined}
-            onClick={() => {
-              if (trial !== undefined) {
+        {trials.map((trial) => (
+          <article key={trial.id} className={`comic-panel halftone-corners ${styles.node}`}>
+            <p className="comic-caption">Trial</p>
+            <h2 className={styles.nodeTitle}>{trial.name}</h2>
+            <p className={styles.nodeBody}>{trialModule(trial.id)?.howToPlay ?? ''}</p>
+            <dl className={styles.stats}>
+              <div>
+                <dt>Rank S</dt>
+                <dd>{trial.rank_cutoffs.S}</dd>
+              </div>
+              <div>
+                <dt>Rank A</dt>
+                <dd>{trial.rank_cutoffs.A}</dd>
+              </div>
+              <div>
+                <dt>Rank B</dt>
+                <dd>{trial.rank_cutoffs.B}</dd>
+              </div>
+            </dl>
+            <button
+              type="button"
+              className="comic-button"
+              data-testid={`trial-${trial.id}`}
+              onClick={() => {
                 onTrial(trial.id);
-              }
-            }}
-          >
-            Start trial
-          </button>
-        </article>
+              }}
+            >
+              Start trial
+            </button>
+          </article>
+        ))}
 
         {barons.map((baron) => {
           const playable = baron.id === playableBaronId;

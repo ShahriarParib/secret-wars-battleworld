@@ -66,6 +66,19 @@
       "move_id": "beyonder_collapse",
       "countdown_turns": 3,
       "note": "In Doom's final phase this move is announced and counts down by one on each of Doom's turns. At 0 it resolves. The countdown is stated in the announcement so the player can race it; breaking Doom's armor adds combat.armor_break.delay_collapse_on_break turns."
+    },
+    "defense": {
+      "lanes": 3,
+      "guard_mitigation_pct": 50,
+      "beam_every_n_villain_turns": 3,
+      "beam_reflect_pct": 60,
+      "beam_reflect_cap": 500,
+      "note": "Live-combat defence. Every villain turn that strikes hits exactly one lane, and the lane is the villain's own turn count mod lanes, so it is derived from the replay and never random. A hero standing in another lane takes nothing from that strike: that is a dodge. A hero may guard instead: the strike's damage is reduced by guard_mitigation_pct, and when the strike is a gold beam -- every beam_every_n_villain_turns-th striking turn -- the guard also reflects beam_reflect_pct of the mitigated damage back at the villain, capped at beam_reflect_cap. A guard lasts until the villain's next turn. A hero who has never been placed in a lane is outside the lane system and is hit normally, so a replay that records no defence actions resolves exactly as it did before this block existed."
+    },
+    "hot_swap": {
+      "charge_grant": 1000,
+      "cooldown_turns": 3,
+      "note": "A hot-swap is a free interrupt: it raises one hero's charge to charge_grant so the turn queue picks them on its next tick. It consumes no turn and leaves the acting hero's turn intact, and it cannot be used again until cooldown_turns turns have passed. charge_grant equals combat.turn_queue.ctb_threshold so a swapped hero is always ready on the next tick."
     }
   },
   "timing": {
@@ -92,6 +105,14 @@
       "hero_strike_ms": 520,
       "villain_strike_ms": 640,
       "turn_gap_ms": 260
+    },
+    "live": {
+      "telegraph_ms": 700,
+      "auto_basic_ms": 1500,
+      "hero_ready_gap_ms": 120,
+      "dash_ms": 160,
+      "iframe_ms": 320,
+      "note": "Presentation timing for live combat. The simulation advances in fixed ticks of game.tick_rate_hz, so these durations are whole numbers of ticks and the stage converts them. telegraph_ms is how long a villain's lane warning is shown before the strike resolves, auto_basic_ms is how long a ready hero waits before the stage fires their basic attack for them, hero_ready_gap_ms is the pause after one hero acts before the queue is consulted again, and dash_ms and iframe_ms are the lane-change animation and its brief invulnerability window. None of it changes damage: a dodge or a guard is decided by the recorded action, never by a frame time."
     }
   },
   "heroes": [
@@ -260,7 +281,23 @@
       "hero_id": "captain_america",
       "par_turns": 7,
       "min_clear_ms": 140000,
-      "rank_cutoffs": { "S": 8500, "A": 6500, "B": 4500, "C": 0 }
+      "rank_cutoffs": { "S": 8500, "A": 6500, "B": 4500, "C": 0 },
+      "ricochet": {
+        "note": "The shield crosses a track and the player throws it back. Each lock is graded by how far the shield marker is from the centre of the gold band: PERFECT inside perfect_fraction_pct of the band's half-width, GOOD inside the half-width, otherwise a MISS. Every lock speeds the crossing up by sweep_gain_ms until min_sweep_ms. A streak of combo_streak locks enters Combo, which pays combo_mult_pct of the base points. A miss costs combo_penalty_points and resets the streak. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "rearm_ms": 450,
+        "base_sweep_ms": 900,
+        "sweep_gain_ms": 40,
+        "min_sweep_ms": 420,
+        "sweet_spot_pct": 22,
+        "perfect_fraction_pct": 50,
+        "combo_streak": 3,
+        "combo_mult_pct": 150,
+        "combo_penalty_points": 60,
+        "points_per_perfect": 260,
+        "points_per_good": 130,
+        "streak_bonus_points": 30
+      }
     },
     {
       "id": "bifrost_forge_surge",
@@ -268,7 +305,27 @@
       "hero_id": "thor_stormbreaker",
       "par_turns": 6,
       "min_clear_ms": 120000,
-      "rank_cutoffs": { "S": 9500, "A": 7500, "B": 5500, "C": 0 }
+      "rank_cutoffs": { "S": 9500, "A": 7500, "B": 5500, "C": 0 },
+      "forge": {
+        "note": "The forge charges and the player strikes at the peak. The charge rises from 0 to 100 and back down once per cycle; a lock is graded by its distance from the peak band. A hit banks charge_pct_per_hit of the surge, a miss adds instability_pct_per_miss, and instability at instability_max_pct stalls the forge for stall_ms. Banking surge to surge_target_pct releases a Surge that pays surge_bonus_points once. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "rearm_ms": 400,
+        "base_cycle_ms": 1100,
+        "cycle_gain_ms": 50,
+        "min_cycle_ms": 600,
+        "peak_band_pct": 20,
+        "perfect_fraction_pct": 50,
+        "charge_pct_per_hit": 25,
+        "instability_pct_per_miss": 25,
+        "instability_max_pct": 100,
+        "instability_cool_per_hit_pct": 10,
+        "stall_ms": 1000,
+        "surge_target_pct": 100,
+        "surge_bonus_points": 600,
+        "points_per_perfect": 300,
+        "points_per_good": 150,
+        "streak_bonus_points": 30
+      }
     },
     {
       "id": "sanctum_sigil_trace",
@@ -276,7 +333,24 @@
       "hero_id": "doctor_strange",
       "par_turns": 8,
       "min_clear_ms": 160000,
-      "rank_cutoffs": { "S": 8000, "A": 6000, "B": 4000, "C": 0 }
+      "rank_cutoffs": { "S": 8000, "A": 6000, "B": 4000, "C": 0 },
+      "sigil": {
+        "note": "A mandala of nodes turns under a fixed needle and the player seals the lit node. The lit node advances by one after each seal, so the whole sigil is traced in order. A seal is graded by the angular distance between the lit node and the needle. A wrong seal costs wrong_seal_pct of the trace and breaks the streak; tracing trace_target_pct of the sigil completes it for completion_bonus_points and starts a new, faster rotation. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "nodes": 6,
+        "rearm_ms": 400,
+        "base_spin_deg_per_s": 150,
+        "spin_gain_deg_per_s": 10,
+        "max_spin_deg_per_s": 300,
+        "sweet_spot_deg": 44,
+        "perfect_fraction_pct": 50,
+        "wrong_seal_pct": 10,
+        "trace_target_pct": 100,
+        "completion_bonus_points": 500,
+        "points_per_perfect": 240,
+        "points_per_good": 120,
+        "streak_bonus_points": 25
+      }
     }
   ],
   "villains": [

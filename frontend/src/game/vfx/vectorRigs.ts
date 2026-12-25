@@ -49,6 +49,13 @@ export const RIG_PALETTE = {
   missRed: '#F87171',
   heatOrange: '#FF8A1F',
   panelBg: '#12162A',
+  capBlue: '#2A5BD7',
+  capBlueDark: '#16337F',
+  shieldSilver: '#C9D3E6',
+  thorSteel: '#7E93BD',
+  thorCape: '#9B1B30',
+  strangeCloak: '#B83A1E',
+  eldritchGold: '#FFC94A',
 } as const;
 
 const INK: string = RIG_PALETTE.ink;
@@ -216,8 +223,31 @@ export const RIG_LAYERS = [
 export type RigLayer = (typeof RIG_LAYERS)[number];
 
 /** Every rig this module can draw. */
-export const RIG_KINDS = ['iron_man_mk85', 'ultron_prime', 'repair_drone'] as const;
+export const RIG_KINDS = [
+  'iron_man_mk85',
+  'captain_america',
+  'thor_stormbreaker',
+  'doctor_strange',
+  'ultron_prime',
+  'repair_drone',
+] as const;
 export type RigKind = (typeof RIG_KINDS)[number];
+
+/** The hero rigs, in party order, so a hero id doubles as a rig id. */
+export const HERO_RIG_KINDS = [
+  'iron_man_mk85',
+  'captain_america',
+  'thor_stormbreaker',
+  'doctor_strange',
+] as const;
+export type HeroRigKind = (typeof HERO_RIG_KINDS)[number];
+
+/** The rig that draws a hero id, falling back to the starter when the id is unknown. */
+export function heroRigKind(heroId: string): HeroRigKind {
+  return (HERO_RIG_KINDS as readonly string[]).includes(heroId)
+    ? (heroId as HeroRigKind)
+    : 'iron_man_mk85';
+}
 
 interface Point {
   readonly x: number;
@@ -423,6 +453,45 @@ const ULTRON_PROPORTIONS: Proportions = {
   headRadius: 18,
 };
 
+const CAP_PROPORTIONS: Proportions = {
+  hipHeight: 114,
+  torso: 64,
+  shoulderWidth: 48,
+  hipWidth: 26,
+  upperArm: 37,
+  foreArm: 35,
+  thigh: 53,
+  shin: 55,
+  neck: 16,
+  headRadius: 19,
+};
+
+const THOR_PROPORTIONS: Proportions = {
+  hipHeight: 122,
+  torso: 70,
+  shoulderWidth: 56,
+  hipWidth: 28,
+  upperArm: 41,
+  foreArm: 39,
+  thigh: 57,
+  shin: 59,
+  neck: 18,
+  headRadius: 20,
+};
+
+const STRANGE_PROPORTIONS: Proportions = {
+  hipHeight: 116,
+  torso: 64,
+  shoulderWidth: 44,
+  hipWidth: 24,
+  upperArm: 37,
+  foreArm: 35,
+  thigh: 54,
+  shin: 56,
+  neck: 17,
+  headRadius: 18,
+};
+
 function polar(from: Point, degrees: number, length: number): Point {
   const radians = (degrees * Math.PI) / 180;
   return {
@@ -559,7 +628,7 @@ function disc(ctx: CanvasRenderingContext2D, centre: Point, radius: number, fill
 
 /** Per-rig styling shared by the humanoid layer painters. */
 interface HumanoidStyle {
-  readonly kind: 'iron_man_mk85' | 'ultron_prime';
+  readonly kind: RigKind;
   readonly proportions: Proportions;
   readonly primary: string;
   readonly primaryDark: string;
@@ -589,6 +658,48 @@ const ULTRON_STYLE: HumanoidStyle = {
   secondaryDark: RIG_PALETTE.ultronSteelDark,
   energy: RIG_PALETTE.ultronCrimson,
   thruster: RIG_PALETTE.ultronViolet,
+};
+
+const CAP_STYLE: HumanoidStyle = {
+  kind: 'captain_america',
+  proportions: CAP_PROPORTIONS,
+  primary: RIG_PALETTE.capBlue,
+  primaryDark: RIG_PALETTE.capBlueDark,
+  secondary: RIG_PALETTE.shieldSilver,
+  secondaryDark: RIG_PALETTE.ultronSteelDark,
+  energy: RIG_PALETTE.white,
+  thruster: RIG_PALETTE.arcCyan,
+};
+
+const THOR_STYLE: HumanoidStyle = {
+  kind: 'thor_stormbreaker',
+  proportions: THOR_PROPORTIONS,
+  primary: RIG_PALETTE.thorSteel,
+  primaryDark: RIG_PALETTE.ultronSteelDark,
+  secondary: RIG_PALETTE.ultronSteel,
+  secondaryDark: RIG_PALETTE.ultronSteelDark,
+  energy: RIG_PALETTE.arcCyan,
+  thruster: RIG_PALETTE.arcCyan,
+};
+
+const STRANGE_STYLE: HumanoidStyle = {
+  kind: 'doctor_strange',
+  proportions: STRANGE_PROPORTIONS,
+  primary: RIG_PALETTE.capBlueDark,
+  primaryDark: RIG_PALETTE.gutter,
+  secondary: RIG_PALETTE.strangeCloak,
+  secondaryDark: RIG_PALETTE.ironRedDeep,
+  energy: RIG_PALETTE.eldritchGold,
+  thruster: RIG_PALETTE.eldritchGold,
+};
+
+/** The style every humanoid rig paints with. */
+const HUMANOID_STYLES: Readonly<Record<Exclude<RigKind, 'repair_drone'>, HumanoidStyle>> = {
+  iron_man_mk85: IRON_STYLE,
+  captain_america: CAP_STYLE,
+  thor_stormbreaker: THOR_STYLE,
+  doctor_strange: STRANGE_STYLE,
+  ultron_prime: ULTRON_STYLE,
 };
 
 function paintArm(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton, front: boolean): void {
@@ -628,6 +739,120 @@ function paintLeg(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton:
     { x: foot.x - 10, y: foot.y + 7 },
   ]);
   paint(ctx, thigh);
+}
+
+/** Captain America's shield, carried on the front forearm. */
+function paintShield(ctx: CanvasRenderingContext2D, skeleton: Skeleton): void {
+  const centre = { x: skeleton.elbowFront.x + 16, y: skeleton.elbowFront.y + 8 };
+  const radius = 34;
+  const bands: readonly (readonly [number, string])[] = [
+    [radius, RIG_PALETTE.shieldSilver],
+    [radius * 0.78, RIG_PALETTE.ironRed],
+    [radius * 0.52, RIG_PALETTE.white],
+    [radius * 0.3, RIG_PALETTE.capBlue],
+  ];
+  for (const [r, fill] of bands) {
+    disc(ctx, centre, r, fill, 2.5);
+  }
+  // The star: five points on the inner blue disc.
+  const points: Point[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const angle = (index / 10) * Math.PI * 2 - Math.PI / 2;
+    const r = index % 2 === 0 ? radius * 0.26 : radius * 0.11;
+    points.push({ x: centre.x + Math.cos(angle) * r, y: centre.y + Math.sin(angle) * r });
+  }
+  polygon(ctx, points);
+  paint(ctx, RIG_PALETTE.white, 1.5);
+}
+
+/** Stormbreaker: a hafted axe head with a hammer face, carried in the back hand. */
+function paintStormbreaker(ctx: CanvasRenderingContext2D, skeleton: Skeleton): void {
+  const hand = skeleton.handBack;
+  const haft: Point = { x: hand.x - 6, y: hand.y - 74 };
+  ctx.beginPath();
+  ctx.moveTo(hand.x + 8, hand.y + 22);
+  ctx.lineTo(haft.x, haft.y);
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = RIG_PALETTE.ironGoldDeep;
+  ctx.stroke();
+
+  // Axe blade.
+  polygon(ctx, [
+    { x: haft.x - 4, y: haft.y + 6 },
+    { x: haft.x - 34, y: haft.y - 12 },
+    { x: haft.x - 36, y: haft.y + 26 },
+    { x: haft.x - 4, y: haft.y + 20 },
+  ]);
+  paint(ctx, RIG_PALETTE.shieldSilver, 2.5);
+  // Hammer face.
+  polygon(ctx, [
+    { x: haft.x + 2, y: haft.y + 2 },
+    { x: haft.x + 24, y: haft.y - 4 },
+    { x: haft.x + 24, y: haft.y + 22 },
+    { x: haft.x + 2, y: haft.y + 18 },
+  ]);
+  paint(ctx, RIG_PALETTE.ultronSteel, 2.5);
+}
+
+/** A rotating eldritch mandala, drawn in front of the casting hand. */
+function paintMandala(ctx: CanvasRenderingContext2D, centre: Point, radius: number, time: number): void {
+  // Rotated by hand rather than with `ctx.rotate`, so the layer keeps the one translate
+  // and one scale `drawRig` installs and the rig's transform stack stays balanced.
+  const spin = time * 1.6;
+  const at = (angle: number, r: number): Point => ({
+    x: centre.x + Math.cos(spin + angle) * r,
+    y: centre.y + Math.sin(spin + angle) * r,
+  });
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = RIG_PALETTE.eldritchGold;
+  ctx.beginPath();
+  ctx.arc(centre.x, centre.y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(centre.x, centre.y, radius * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+  // Two interlocked squares read as the classic seal without needing a font.
+  for (let square = 0; square < 2; square += 1) {
+    const offset = (square * Math.PI) / 4;
+    const corners = [0, 1, 2, 3].map((corner) => at(offset + (corner * Math.PI) / 2, radius * 0.88));
+    polygon(ctx, corners);
+    ctx.stroke();
+  }
+}
+
+/** Thor's cape: a broad red sheet hanging from the shoulders. */
+function paintCape(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton, pose: RigPose): void {
+  const sway = 6 * Math.sin(pose.time * 2.2);
+  polygon(ctx, [
+    { x: skeleton.shoulderBack.x - 6, y: skeleton.shoulderBack.y - 4 },
+    { x: skeleton.shoulderFront.x + 4, y: skeleton.shoulderFront.y - 4 },
+    { x: skeleton.hip.x + 30 + sway, y: skeleton.hip.y + 62 },
+    { x: skeleton.hip.x - 34 - sway, y: skeleton.hip.y + 70 },
+  ]);
+  paint(ctx, style.secondary);
+}
+
+/** Strange's Cloak of Levitation: a high collar and a levitating, flaring hem. */
+function paintCloak(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton, pose: RigPose): void {
+  const float = 10 + 6 * Math.sin(pose.time * 1.8);
+  polygon(ctx, [
+    { x: skeleton.shoulderBack.x - 14, y: skeleton.shoulderBack.y - 22 },
+    { x: skeleton.shoulderFront.x + 14, y: skeleton.shoulderFront.y - 22 },
+    { x: skeleton.shoulderFront.x + 20, y: skeleton.shoulderFront.y + 6 },
+    { x: skeleton.shoulderBack.x - 20, y: skeleton.shoulderBack.y + 6 },
+  ]);
+  paint(ctx, style.secondary);
+  polygon(ctx, [
+    { x: skeleton.shoulderBack.x - 18, y: skeleton.shoulderBack.y },
+    { x: skeleton.shoulderFront.x + 16, y: skeleton.shoulderFront.y },
+    { x: skeleton.hip.x + 44 + float, y: skeleton.hip.y + 40 - float },
+    { x: skeleton.hip.x - 48 - float, y: skeleton.hip.y + 46 - float },
+  ]);
+  paint(ctx, style.secondary);
 }
 
 function paintAura(
@@ -858,6 +1083,221 @@ function paintUltronHead(ctx: CanvasRenderingContext2D, style: HumanoidStyle, sk
   ctx.fillRect(head.x + 2, head.y - 5, 9, 5);
 }
 
+function paintCapTorso(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { hip, chest } = skeleton;
+  const spread = CAP_PROPORTIONS.shoulderWidth / 2 + 8;
+
+  polygon(ctx, [
+    { x: hip.x - 16, y: hip.y - 6 },
+    { x: hip.x + 16, y: hip.y - 6 },
+    { x: hip.x + 12, y: hip.y + 13 },
+    { x: hip.x - 12, y: hip.y + 13 },
+  ]);
+  paint(ctx, style.secondaryDark);
+
+  // Chain-mail abdomen with red-and-white stripes.
+  polygon(ctx, [
+    { x: hip.x - 14, y: hip.y - 6 },
+    { x: hip.x + 14, y: hip.y - 6 },
+    { x: chest.x + 18, y: chest.y + 24 },
+    { x: chest.x - 18, y: chest.y + 24 },
+  ]);
+  paint(ctx, style.secondary);
+  for (let stripe = 0; stripe < 3; stripe += 1) {
+    const t = (stripe + 0.5) / 3;
+    const y = lerp(chest.y + 26, hip.y - 8, t);
+    const half = lerp(18, 14, t);
+    ctx.fillStyle = stripe % 2 === 0 ? RIG_PALETTE.ironRed : RIG_PALETTE.white;
+    ctx.fillRect(lerp(chest.x, hip.x, t) - half + 3, y - 3, half * 2 - 6, 6);
+  }
+
+  // Blue chest plate carrying the star.
+  polygon(ctx, [
+    { x: chest.x - spread, y: chest.y - 6 },
+    { x: chest.x + spread, y: chest.y - 6 },
+    { x: chest.x + 20, y: chest.y + 26 },
+    { x: chest.x - 20, y: chest.y + 26 },
+  ]);
+  paint(ctx, style.primary);
+
+  const centre = { x: chest.x, y: chest.y + 8 };
+  const points: Point[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const angle = (index / 10) * Math.PI * 2 - Math.PI / 2;
+    const r = index % 2 === 0 ? 12 : 5;
+    points.push({ x: centre.x + Math.cos(angle) * r, y: centre.y + Math.sin(angle) * r });
+  }
+  polygon(ctx, points);
+  paint(ctx, RIG_PALETTE.white, 1.5);
+}
+
+function paintThorTorso(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { hip, chest } = skeleton;
+  const spread = THOR_PROPORTIONS.shoulderWidth / 2 + 10;
+
+  polygon(ctx, [
+    { x: hip.x - 17, y: hip.y - 8 },
+    { x: hip.x + 17, y: hip.y - 8 },
+    { x: hip.x + 13, y: hip.y + 14 },
+    { x: hip.x - 13, y: hip.y + 14 },
+  ]);
+  paint(ctx, style.secondaryDark);
+
+  // Leather straps over a mail shirt.
+  polygon(ctx, [
+    { x: hip.x - 14, y: hip.y - 8 },
+    { x: hip.x + 14, y: hip.y - 8 },
+    { x: chest.x + 20, y: chest.y + 26 },
+    { x: chest.x - 20, y: chest.y + 26 },
+  ]);
+  paint(ctx, style.primaryDark);
+
+  polygon(ctx, [
+    { x: chest.x - spread, y: chest.y - 8 },
+    { x: chest.x + spread, y: chest.y - 8 },
+    { x: chest.x + 23, y: chest.y + 28 },
+    { x: chest.x - 23, y: chest.y + 28 },
+  ]);
+  paint(ctx, style.primary);
+
+  // The six chest discs of the Asgardian plate.
+  for (const [dx, dy] of [
+    [-14, 2],
+    [14, 2],
+    [-9, 15],
+    [9, 15],
+    [-16, 22],
+    [16, 22],
+  ] as const) {
+    disc(ctx, { x: chest.x + dx, y: chest.y + dy }, 5, RIG_PALETTE.ironGold, 2);
+  }
+}
+
+function paintStrangeTorso(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { hip, chest } = skeleton;
+  const spread = STRANGE_PROPORTIONS.shoulderWidth / 2 + 6;
+
+  polygon(ctx, [
+    { x: hip.x - 15, y: hip.y - 6 },
+    { x: hip.x + 15, y: hip.y - 6 },
+    { x: hip.x + 12, y: hip.y + 13 },
+    { x: hip.x - 12, y: hip.y + 13 },
+  ]);
+  paint(ctx, style.primaryDark);
+
+  // The tunic, belted at the waist.
+  polygon(ctx, [
+    { x: hip.x - 14, y: hip.y - 6 },
+    { x: hip.x + 14, y: hip.y - 6 },
+    { x: chest.x + 18, y: chest.y + 24 },
+    { x: chest.x - 18, y: chest.y + 24 },
+  ]);
+  paint(ctx, style.primary);
+  ctx.fillStyle = RIG_PALETTE.ironGoldDeep;
+  ctx.fillRect(hip.x - 15, hip.y - 8, 30, 7);
+
+  polygon(ctx, [
+    { x: chest.x - spread, y: chest.y - 6 },
+    { x: chest.x + spread, y: chest.y - 6 },
+    { x: chest.x + 19, y: chest.y + 26 },
+    { x: chest.x - 19, y: chest.y + 26 },
+  ]);
+  paint(ctx, style.primary);
+
+  // The Eye of Agamotto, glowing at the sternum.
+  disc(ctx, { x: chest.x, y: chest.y + 12 }, 9, RIG_PALETTE.eldritchGold, 2.5);
+  disc(ctx, { x: chest.x, y: chest.y + 12 }, 4, RIG_PALETTE.heatOrange, 1.5);
+}
+
+function paintCapHead(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { head } = skeleton;
+  const r = CAP_PROPORTIONS.headRadius;
+  disc(ctx, head, r, style.primary);
+  // The lower face.
+  polygon(ctx, [
+    { x: head.x - r + 4, y: head.y - 2 },
+    { x: head.x + r - 2, y: head.y - 4 },
+    { x: head.x + r - 5, y: head.y + r - 3 },
+    { x: head.x - r + 6, y: head.y + r - 3 },
+  ]);
+  paint(ctx, RIG_PALETTE.cream, 2);
+  // Helmet wings.
+  for (const side of [-1, 1] as const) {
+    polygon(ctx, [
+      { x: head.x + side * (r - 3), y: head.y - 6 },
+      { x: head.x + side * (r + 11), y: head.y - 17 },
+      { x: head.x + side * (r + 5), y: head.y - 1 },
+    ]);
+    paint(ctx, RIG_PALETTE.white, 2);
+  }
+  ctx.fillStyle = INK;
+  ctx.fillRect(head.x - 7, head.y - 6, 6, 4);
+  ctx.fillRect(head.x + 3, head.y - 7, 6, 4);
+}
+
+function paintThorHead(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { head } = skeleton;
+  const r = THOR_PROPORTIONS.headRadius;
+  disc(ctx, head, r, RIG_PALETTE.cream);
+  // Long hair behind the face.
+  polygon(ctx, [
+    { x: head.x - r - 2, y: head.y - 10 },
+    { x: head.x + 4, y: head.y - r - 3 },
+    { x: head.x - 2, y: head.y - 4 },
+    { x: head.x - r - 6, y: head.y + r + 12 },
+    { x: head.x - r - 4, y: head.y + 4 },
+  ]);
+  paint(ctx, RIG_PALETTE.ironGold, 2);
+  // Beard.
+  polygon(ctx, [
+    { x: head.x - 4, y: head.y + 4 },
+    { x: head.x + r - 3, y: head.y + 4 },
+    { x: head.x + 8, y: head.y + r + 6 },
+  ]);
+  paint(ctx, RIG_PALETTE.ironGoldDeep, 2);
+  // The winged helm.
+  polygon(ctx, [
+    { x: head.x - r, y: head.y - 4 },
+    { x: head.x - 6, y: head.y - r - 2 },
+    { x: head.x + 9, y: head.y - r - 2 },
+    { x: head.x + r, y: head.y - 6 },
+    { x: head.x, y: head.y - 9 },
+  ]);
+  paint(ctx, style.secondary, 2.5);
+  // Glowing eyes.
+  ctx.fillStyle = RIG_PALETTE.arcCyan;
+  ctx.fillRect(head.x - 6, head.y - 4, 7, 4);
+  ctx.fillRect(head.x + 4, head.y - 5, 7, 4);
+}
+
+function paintStrangeHead(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  const { head } = skeleton;
+  const r = STRANGE_PROPORTIONS.headRadius;
+  disc(ctx, head, r, RIG_PALETTE.cream);
+  // Swept hair with the white temples.
+  polygon(ctx, [
+    { x: head.x - r, y: head.y - 2 },
+    { x: head.x - 8, y: head.y - r - 4 },
+    { x: head.x + 10, y: head.y - r - 2 },
+    { x: head.x + r, y: head.y - 6 },
+    { x: head.x + 2, y: head.y - 9 },
+  ]);
+  paint(ctx, style.primaryDark, 2);
+  ctx.fillStyle = RIG_PALETTE.white;
+  ctx.fillRect(head.x - r, head.y - 8, 5, 8);
+  ctx.fillRect(head.x + r - 5, head.y - 9, 5, 8);
+  // The goatee.
+  polygon(ctx, [
+    { x: head.x + 2, y: head.y + 8 },
+    { x: head.x + 11, y: head.y + 7 },
+    { x: head.x + 7, y: head.y + r + 2 },
+  ]);
+  paint(ctx, RIG_PALETTE.gutter, 1.5);
+  ctx.fillStyle = INK;
+  ctx.fillRect(head.x - 5, head.y - 3, 6, 3.5);
+  ctx.fillRect(head.x + 5, head.y - 4, 6, 3.5);
+}
+
 function paintReactorGlow(
   ctx: CanvasRenderingContext2D,
   sprites: GlowSprites,
@@ -923,33 +1363,92 @@ function humanoidLayers(): Readonly<Record<RigLayer, LayerPainter>> {
       paintArm(ctx, rigStyle, skeleton, false);
     },
     thrusters: (ctx, sprites, rigStyle, skeleton, pose) => {
-      paintThrusters(ctx, sprites, rigStyle, skeleton, pose);
+      paintBackGear(ctx, sprites, rigStyle, skeleton, pose);
     },
     torso: (ctx, _sprites, rigStyle, skeleton) => {
-      if (rigStyle.kind === 'iron_man_mk85') {
-        paintIronTorso(ctx, rigStyle, skeleton);
-      } else {
-        paintUltronTorso(ctx, rigStyle, skeleton);
-      }
+      paintTorso(ctx, rigStyle, skeleton);
     },
     head: (ctx, _sprites, rigStyle, skeleton) => {
-      if (rigStyle.kind === 'iron_man_mk85') {
-        paintIronHead(ctx, rigStyle, skeleton);
-      } else {
-        paintUltronHead(ctx, rigStyle, skeleton);
-      }
+      paintHead(ctx, rigStyle, skeleton);
     },
     front_limbs: (ctx, _sprites, rigStyle, skeleton) => {
       paintLeg(ctx, rigStyle, skeleton, true);
       paintArm(ctx, rigStyle, skeleton, true);
+      if (rigStyle.kind === 'captain_america') {
+        paintShield(ctx, skeleton);
+      }
     },
     reactor_glow: (ctx, sprites, rigStyle, skeleton, pose) => {
       paintReactorGlow(ctx, sprites, rigStyle, skeleton, pose);
+      if (rigStyle.kind === 'doctor_strange') {
+        paintMandala(ctx, skeleton.handFront, 30, pose.time);
+      }
     },
     status_overlay: (ctx, sprites, rigStyle, skeleton, pose) => {
       paintStatusOverlay(ctx, sprites, rigStyle, skeleton, pose);
     },
   };
+}
+
+/** What a rig carries behind its body, in the layer the armoured pair uses for thrusters. */
+function paintBackGear(
+  ctx: CanvasRenderingContext2D,
+  sprites: GlowSprites,
+  style: HumanoidStyle,
+  skeleton: Skeleton,
+  pose: RigPose,
+): void {
+  switch (style.kind) {
+    case 'captain_america':
+      return;
+    case 'thor_stormbreaker':
+      paintCape(ctx, style, skeleton, pose);
+      paintStormbreaker(ctx, skeleton);
+      return;
+    case 'doctor_strange':
+      paintCloak(ctx, style, skeleton, pose);
+      return;
+    default:
+      paintThrusters(ctx, sprites, style, skeleton, pose);
+  }
+}
+
+function paintTorso(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  switch (style.kind) {
+    case 'captain_america':
+      paintCapTorso(ctx, style, skeleton);
+      return;
+    case 'thor_stormbreaker':
+      paintThorTorso(ctx, style, skeleton);
+      return;
+    case 'doctor_strange':
+      paintStrangeTorso(ctx, style, skeleton);
+      return;
+    case 'ultron_prime':
+      paintUltronTorso(ctx, style, skeleton);
+      return;
+    default:
+      paintIronTorso(ctx, style, skeleton);
+  }
+}
+
+function paintHead(ctx: CanvasRenderingContext2D, style: HumanoidStyle, skeleton: Skeleton): void {
+  switch (style.kind) {
+    case 'captain_america':
+      paintCapHead(ctx, style, skeleton);
+      return;
+    case 'thor_stormbreaker':
+      paintThorHead(ctx, style, skeleton);
+      return;
+    case 'doctor_strange':
+      paintStrangeHead(ctx, style, skeleton);
+      return;
+    case 'ultron_prime':
+      paintUltronHead(ctx, style, skeleton);
+      return;
+    default:
+      paintIronHead(ctx, style, skeleton);
+  }
 }
 
 // --- Repair drone ----------------------------------------------------------
@@ -1076,6 +1575,9 @@ function droneLayers(): Readonly<Record<RigLayer, LayerPainter>> {
 /** Every rig's nine layers, built once. */
 export const RIGS: Readonly<Record<RigKind, Readonly<Record<RigLayer, LayerPainter>>>> = {
   iron_man_mk85: humanoidLayers(),
+  captain_america: humanoidLayers(),
+  thor_stormbreaker: humanoidLayers(),
+  doctor_strange: humanoidLayers(),
   ultron_prime: humanoidLayers(),
   repair_drone: droneLayers(),
 };
@@ -1085,7 +1587,10 @@ export function rigHeight(kind: RigKind): number {
   if (kind === 'repair_drone') {
     return 100;
   }
-  return kind === 'iron_man_mk85' ? 236 : 262;
+  return HUMANOID_STYLES[kind].proportions.hipHeight +
+    HUMANOID_STYLES[kind].proportions.torso +
+    HUMANOID_STYLES[kind].proportions.neck +
+    HUMANOID_STYLES[kind].proportions.headRadius * 2;
 }
 
 /**
@@ -1103,7 +1608,8 @@ export function drawRig(
   sprites: GlowSprites,
 ): void {
   const layers = RIGS[kind];
-  const style: HumanoidStyle = kind === 'iron_man_mk85' ? IRON_STYLE : ULTRON_STYLE;
+  const style: HumanoidStyle =
+    kind === 'repair_drone' ? ULTRON_STYLE : HUMANOID_STYLES[kind];
   const skeleton = buildSkeleton(pose, style.proportions);
 
   ctx.save();

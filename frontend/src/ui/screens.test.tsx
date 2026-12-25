@@ -15,7 +15,7 @@ import type { CanvasStub } from '../test/canvasStub';
 import { installManualRaf } from '../test/manualRaf';
 import type { ManualRaf } from '../test/manualRaf';
 import { offlineClient, silentClient } from '../test/uiHarness';
-import type { StageResult } from '../game/stage/combatStage';
+import type { LiveResult } from '../game/liveCombat';
 import { BattleworldMap } from './BattleworldMap';
 import { DifficultySelect } from './DifficultySelect';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -228,9 +228,12 @@ describe('BattleworldMap', () => {
     return { onTrial, onDomain, onLeaderboard, onBack };
   }
 
-  it('shows the trial, every Baron and the sealed dome', () => {
+  it('shows every trial, every Baron and the sealed dome', () => {
     renderMap();
-    expect(screen.getByRole('button', { name: 'Start trial' })).toBeEnabled();
+    expect(screen.getAllByRole('button', { name: 'Start trial' })).toHaveLength(rules.trials.length);
+    for (const trial of rules.trials) {
+      expect(screen.getByText(trial.name)).toBeInTheDocument();
+    }
     for (const baron of rules.villains.filter((villain) => villain.baron)) {
       expect(screen.getByText(baron.name)).toBeInTheDocument();
     }
@@ -246,10 +249,13 @@ describe('BattleworldMap', () => {
     expect(screen.getAllByRole('button', { name: 'Locked' })).toHaveLength(3);
   });
 
-  it('starts the trial', () => {
+  it('starts whichever trial was chosen', () => {
     const { onTrial } = renderMap();
-    fireEvent.click(screen.getByRole('button', { name: 'Start trial' }));
-    expect(onTrial).toHaveBeenCalledWith(rules.trials.find((trial) => trial.arc !== undefined)?.id);
+    for (const trial of rules.trials) {
+      fireEvent.click(screen.getByTestId(`trial-${trial.id}`));
+      expect(onTrial).toHaveBeenCalledWith(trial.id);
+    }
+    expect(onTrial).toHaveBeenCalledTimes(rules.trials.length);
   });
 
   it('keeps the dome sealed until every Baron has fallen', () => {
@@ -301,16 +307,17 @@ describe('BattleworldMap', () => {
 });
 
 describe('ResultScreen', () => {
-  const result: StageResult = {
+  const result: LiveResult = {
     status: 'won',
     score: 8000,
     rank: 'B',
     turns: 27,
     durationMs: 65_400,
     replay: 'swb-replay/1',
-    style: 6,
-    perfects: 4,
-    parries: 2,
+    dodges: 4,
+    guards: 2,
+    reflects: 1,
+    swaps: 3,
   };
 
   function renderResult(overrides: Partial<Parameters<typeof ResultScreen>[0]> = {}) {
@@ -330,7 +337,7 @@ describe('ResultScreen', () => {
     return props;
   }
 
-  it('shows a local run as recorded, with the style tally kept out of the score', () => {
+  it('shows a local run as recorded, with the defence tally kept out of the score', () => {
     renderResult();
     expect(screen.getByTestId('result-title')).toHaveTextContent('Victory');
     expect(screen.getByTestId('result-score')).toHaveTextContent('8000');

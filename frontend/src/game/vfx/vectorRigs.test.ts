@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { rules } from '../../engine/rules';
 import { recordingContext, recordingSpriteCanvas } from '../../test/recordingContext';
 import {
+  HERO_RIG_KINDS,
   ONOMATOPOEIA,
   RIG_KINDS,
   RIG_LAYERS,
@@ -28,6 +29,7 @@ import {
   drawRig,
   glowSprites,
   hexToRgba,
+  heroRigKind,
   poseAngles,
   rigHeight,
 } from './vectorRigs';
@@ -198,10 +200,41 @@ describe('rigs', () => {
   });
 
   it('has a rig for every kind the game names', () => {
-    expect([...RIG_KINDS]).toEqual(['iron_man_mk85', 'ultron_prime', 'repair_drone']);
+    expect([...RIG_KINDS]).toEqual([
+      'iron_man_mk85',
+      'captain_america',
+      'thor_stormbreaker',
+      'doctor_strange',
+      'ultron_prime',
+      'repair_drone',
+    ]);
     expect(rigHeight('iron_man_mk85')).toBeGreaterThan(0);
     expect(rigHeight('ultron_prime')).toBeGreaterThan(rigHeight('iron_man_mk85'));
     expect(rigHeight('repair_drone')).toBeLessThan(rigHeight('iron_man_mk85'));
+  });
+
+  it('maps every contract hero onto a rig of its own', () => {
+    for (const hero of rules.heroes) {
+      expect(HERO_RIG_KINDS).toContain(heroRigKind(hero.id));
+      expect(heroRigKind(hero.id)).toBe(hero.id);
+    }
+    expect(heroRigKind('not_a_hero')).toBe('iron_man_mk85');
+  });
+
+  it('gives each new hero rig its signature prop', () => {
+    // The shield, Stormbreaker and the mandala are each drawn with an inked closed shape,
+    // so a rig that lost its prop would paint fewer paths than its bare humanoid twin.
+    const props: Readonly<Record<string, number>> = {
+      captain_america: 1,
+      thor_stormbreaker: 1,
+      doctor_strange: 1,
+    };
+    for (const [kind, extra] of Object.entries(props)) {
+      const target = recordingContext();
+      drawRig(target.ctx, kind as RigKind, IDLE, { x: 0, y: 0, scale: 1 }, nullSprites());
+      expect(target.called('fill'), kind).toBeGreaterThan(0);
+      expect(target.called('stroke'), kind).toBeGreaterThan(extra);
+    }
   });
 
   it('paints every layer and balances the transform stack', () => {

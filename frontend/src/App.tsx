@@ -25,7 +25,7 @@ import {
   tryTransition,
 } from './engine/stateMachine';
 import type { GameEvent, GameMachine } from './engine/stateMachine';
-import type { StageResult } from './game/stage/combatStage';
+import type { LiveResult } from './game/liveCombat';
 import { BattleworldMap } from './ui/BattleworldMap';
 import { CombatScreen } from './ui/CombatScreen';
 import { DifficultySelect } from './ui/DifficultySelect';
@@ -42,14 +42,13 @@ interface MatchSetup {
   readonly sessionToken?: string;
 }
 
-/** The hero this slice ships: the one whose trial carries the Arc Calibration block. */
-function starterHero(gameRules: GameRules): Hero {
-  const heroId = gameRules.trials.find((trial) => trial.arc !== undefined)?.hero_id;
-  const hero = gameRules.heroes.find((entry) => entry.id === heroId) ?? gameRules.heroes[0];
-  if (hero === undefined) {
+/** The party this slice ships: every contract hero, up to the contract's party limit. */
+function partyHeroes(gameRules: GameRules): readonly Hero[] {
+  const heroes = gameRules.heroes.slice(0, gameRules.game.max_heroes_per_run);
+  if (heroes.length === 0) {
     throw new Error('contract has no heroes');
   }
-  return hero;
+  return heroes;
 }
 
 /** The highest tier the contract defines for a hero. */
@@ -70,8 +69,15 @@ function localSeed(): number {
 export function App() {
   const client = useMemo(() => apiClient(), []);
   const sound = useMemo(() => soundEngine(), []);
-  const hero = useMemo(() => starterHero(rules), []);
-  const heroTier = useMemo(() => topTier(hero), [hero]);
+  const heroes = useMemo(() => partyHeroes(rules), []);
+  const heroIds = useMemo(() => heroes.map((entry) => entry.id), [heroes]);
+  const heroTier = useMemo(() => {
+    const first = heroes[0];
+    if (first === undefined) {
+      throw new Error('contract has no heroes');
+    }
+    return topTier(first);
+  }, [heroes]);
   const defaultDifficulty = rules.difficulty[0]?.id ?? 'STANDARD';
   const defaultVillainId = rules.villains.find((villain) => villain.baron)?.id ?? '';
 
@@ -89,7 +95,7 @@ export function App() {
   matchRef.current = match;
 
   const [introError, setIntroError] = useState<string | null>(null);
-  const [result, setResult] = useState<StageResult | null>(null);
+  const [result, setResult] = useState<LiveResult | null>(null);
   const [verification, setVerification] = useState<FinishMatchResponse | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -131,7 +137,7 @@ export function App() {
         const started = await client.startMatch({
           villain_id: villainId,
           difficulty_id: difficultyRef.current,
-          heroes: [{ hero_id: hero.id, tier: heroTier }],
+          heroes: heroIds.map((heroId) => ({ hero_id: heroId, tier: heroTier })),
         });
         if (started.ok) {
           return {
@@ -144,7 +150,7 @@ export function App() {
       }
       return { seed: localSeed() };
     },
-    [client, hero.id, heroTier],
+    [client, heroIds, heroTier],
   );
 
   // BATTLE_INTRO is where a match is opened: the server issues the seed, or a local one is
@@ -190,7 +196,7 @@ export function App() {
   );
 
   const handleFinished = useCallback(
-    (finished: StageResult) => {
+    (finished: LiveResult) => {
       setResult(finished);
       send({ type: 'FIGHT_ENDED' });
 
@@ -312,11 +318,14 @@ export function App() {
           <TrialScreen
             rules={rules}
             sound={sound}
+            {...(machine.context.selected_trial_id === null
+              ? {}
+              : { trialId: machine.context.selected_trial_id })}
             onBack={() => {
               send({ type: 'BACK' });
             }}
             onDone={(summary) => {
-              setNotice(`Arc Calibration complete — rank ${summary.rank}, ${summary.score} pts.`);
+              setNotice(`Trial complete — rank ${summary.rank}, ${summary.score} pts.`);
               send({ type: 'TRIAL_DONE' });
             }}
           />
@@ -337,7 +346,7 @@ export function App() {
             sound={sound}
             villainId={machine.context.selected_villain_id ?? defaultVillainId}
             difficultyId={difficultyId}
-            heroId={hero.id}
+            heroIds={heroIds}
             heroTier={heroTier}
             seed={match.seed}
             {...(match.matchId === undefined ? {} : { matchId: match.matchId })}

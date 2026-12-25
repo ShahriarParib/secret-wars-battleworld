@@ -159,6 +159,10 @@ export interface HeroCombatant {
   readonly reflect_cap: number;
   readonly cooldowns: Readonly<Record<AbilitySlot, number>>;
   readonly perk_id: string;
+  /** Lane the hero stands in, or null while they have never been placed in one. */
+  readonly lane: number | null;
+  /** True while the hero is guarding; cleared when the villain's next turn resolves. */
+  readonly guarding: boolean;
 }
 
 export interface VillainCombatant {
@@ -212,6 +216,10 @@ export interface FightState {
   /** True once any hero has lost HP, forfeiting the no-damage bonus. */
   readonly damage_taken: boolean;
   readonly pending_phase_transition: boolean;
+  /** How many of the villain's turns have actually struck, which fixes the lane and the beam. */
+  readonly villain_strikes: number;
+  /** Turns left before another hot-swap may be used. */
+  readonly hot_swap_cooldown: number;
 }
 
 export type FightEvent =
@@ -253,6 +261,13 @@ export type FightEvent =
   | { readonly type: 'collapse_delayed'; readonly turns_left: number }
   | { readonly type: 'collapse_resolved'; readonly damage: number }
   | { readonly type: 'combatant_down'; readonly target_id: string }
+  | { readonly type: 'lane_changed'; readonly target_id: string; readonly lane: number }
+  | { readonly type: 'guard_raised'; readonly target_id: string }
+  | { readonly type: 'dodged'; readonly target_id: string; readonly lane: number }
+  | { readonly type: 'guarded'; readonly target_id: string; readonly amount: number }
+  | { readonly type: 'beam_fired'; readonly lane: number }
+  | { readonly type: 'beam_reflected'; readonly target_id: string; readonly amount: number }
+  | { readonly type: 'hot_swapped'; readonly target_id: string }
   | { readonly type: 'fight_ended'; readonly status: 'won' | 'lost' };
 
 export interface FightResult {
@@ -314,6 +329,8 @@ export function createFight(
     status: 'ongoing',
     damage_taken: false,
     pending_phase_transition: false,
+    villain_strikes: 0,
+    hot_swap_cooldown: 0,
   };
 }
 
@@ -343,6 +360,8 @@ function toHeroCombatant(
     reflect_cap: 0,
     cooldowns: { basic: 0, skill: 0, ult: 0 },
     perk_id: hero.s_rank_perk.id,
+    lane: null,
+    guarding: false,
   };
 }
 
@@ -431,6 +450,7 @@ export function advanceToNextActor(state: FightState): { state: FightState; acto
           cooldowns: tickDown(hero.cooldowns),
         })),
         villain: advanced.find(isVillain) ?? state.villain,
+        hot_swap_cooldown: Math.max(0, state.hot_swap_cooldown - 1),
       },
       actorId: ready.id,
     };
@@ -508,6 +528,117 @@ export function canUseTeamUp(state: FightState, synergyId: string): boolean {
   }
   const present = new Set(state.heroes.filter(isAlive).map((hero) => hero.hero_id));
   return synergy.heroes.every((id) => present.has(id));
+}
+
+/**
+ * Whether a hero may be hot-swapped in right now.
+ *
+ * A hot-swap is a free interrupt: it does not consume a turn, it only raises the target's
+ * charge so the queue picks them next. It is refused while the previous swap is still on
+ * cooldown, while the fight is over, or while a Doom phase transition is presenting.
+ */
+export function canHotSwap(state: FightState, heroId: string): boolean {
+  if (state.status !== 'ongoing' || state.pending_phase_transition) {
+    return false;
+  }
+  if (state.hot_swap_cooldown > 0) {
+    return false;
+  }
+  const hero = state.heroes.find((entry) => entry.id === heroId);
+  return hero !== undefined && hero.hp > 0;
+}
+
+/**
+ * Hot-swap a hero in: a free interrupt that makes the queue pick them next.
+ *
+ * The turn queue is untouched, so whoever was about to act still acts. Only the target's
+ * charge changes, and the swap goes on cooldown.
+ */
+export function performHotSwap(state: FightState, heroId: string): FightResult {
+  if (!canHotSwap(state, heroId)) {
+    throw new Error(`hot-swap to ${heroId} is not available`);
+  }
+  const swap = state.rules.combat.hot_swap;
+  const events: FightEvent[] = [{ type: 'hot_swapped', target_id: heroId }];
+  const working: FightState = {
+    ...state,
+    heroes: state.heroes.map((hero) =>
+      hero.id === heroId ? { ...hero, charge: Math.max(hero.charge, swap.charge_grant) } : hero,
+    ),
+    hot_swap_cooldown: swap.cooldown_turns,
+  };
+  return { state: working, events };
+}
+
+/**
+ * Move a hero into a lane.
+ *
+ * Placing a hero is a free interrupt: it consumes no turn and leaves the queue alone. A
+ * lane outside `combat.defense.lanes` is refused rather than clamped, so a replay cannot
+ * smuggle in a position the stage could never have shown.
+ */
+export function performLaneChange(state: FightState, heroId: string, lane: number): FightResult {
+  if (state.status !== 'ongoing') {
+    throw new Error('the fight is over');
+  }
+  const lanes = state.rules.combat.defense.lanes;
+  if (!Number.isInteger(lane) || lane < 0 || lane >= lanes) {
+    throw new RangeError(`lane must be an integer in 0..${String(lanes - 1)}, got ${String(lane)}`);
+  }
+  const hero = state.heroes.find((entry) => entry.id === heroId);
+  if (hero === undefined) {
+    throw new RangeError(`unknown combatant ${heroId}`);
+  }
+  if (hero.hp <= 0) {
+    throw new Error(`${heroId} is down`);
+  }
+  const events: FightEvent[] = [{ type: 'lane_changed', target_id: heroId, lane }];
+  const working: FightState = {
+    ...state,
+    heroes: state.heroes.map((entry) =>
+      entry.id === heroId ? { ...entry, lane, guarding: false } : entry,
+    ),
+  };
+  return { state: working, events };
+}
+
+/**
+ * Raise a guard for one villain turn.
+ *
+ * Like a lane change this is a free interrupt. The guard lasts until the villain's next
+ * turn resolves, so it is recorded as an action and re-derived on replay rather than
+ * being timed.
+ */
+export function performGuard(state: FightState, heroId: string): FightResult {
+  if (state.status !== 'ongoing') {
+    throw new Error('the fight is over');
+  }
+  const hero = state.heroes.find((entry) => entry.id === heroId);
+  if (hero === undefined) {
+    throw new RangeError(`unknown combatant ${heroId}`);
+  }
+  if (hero.hp <= 0) {
+    throw new Error(`${heroId} is down`);
+  }
+  const events: FightEvent[] = [{ type: 'guard_raised', target_id: heroId }];
+  const working: FightState = {
+    ...state,
+    heroes: state.heroes.map((entry) =>
+      entry.id === heroId ? { ...entry, guarding: true } : entry,
+    ),
+  };
+  return { state: working, events };
+}
+
+/** The lane the villain's next strike lands in. Derived from the strike count, never drawn. */
+export function nextStrikeLane(state: FightState): number {
+  return state.villain_strikes % state.rules.combat.defense.lanes;
+}
+
+/** Whether the villain's next strike is a gold beam a guard can reflect. */
+export function nextStrikeIsBeam(state: FightState): boolean {
+  const every = state.rules.combat.defense.beam_every_n_villain_turns;
+  return (state.villain_strikes + 1) % every === 0;
 }
 
 /** The villain's current move, cycling through its phase move list. */
@@ -662,7 +793,7 @@ export function performVillainAction(state: FightState): FightResult {
       villain: { ...state.villain, stagger_turns: state.villain.stagger_turns - 1 },
     };
     events.push({ type: 'stagger_ended', target_id: state.villain.id });
-    return settle(endVillainTurn(next, events), events);
+    return settle(endVillainTurn(clearGuards(next), events), events);
   }
 
   const villain = findVillain(state.rules, state.villain.villain_id);
@@ -670,11 +801,27 @@ export function performVillainAction(state: FightState): FightResult {
     throw new RangeError(`unknown villain ${state.villain.villain_id}`);
   }
 
+  // The lane and the beam are read before the counter advances, so the telegraph the
+  // stage showed is exactly the strike the engine resolves.
+  const lane = nextStrikeLane(state);
+  const beam = nextStrikeIsBeam(state);
+  const strike: FightState = { ...state, villain_strikes: state.villain_strikes + 1 };
   const working = villain.baron
-    ? baronStrike(state, events)
-    : phaseMove(state, events);
+    ? baronStrike(strike, events, lane, beam)
+    : phaseMove(strike, events, lane, beam);
 
-  return settle(endVillainTurn(working, events), events);
+  return settle(endVillainTurn(clearGuards(working), events), events);
+}
+
+/** A guard lasts exactly one villain turn, so it comes down as that turn ends. */
+function clearGuards(state: FightState): FightState {
+  if (!state.heroes.some((hero) => hero.guarding)) {
+    return state;
+  }
+  return {
+    ...state,
+    heroes: state.heroes.map((hero) => (hero.guarding ? { ...hero, guarding: false } : hero)),
+  };
 }
 
 // --- Strike resolution -----------------------------------------------------
@@ -815,19 +962,29 @@ function spendAbility(
   };
 }
 
-function baronStrike(state: FightState, events: FightEvent[]): FightState {
+function baronStrike(
+  state: FightState,
+  events: FightEvent[],
+  lane: number,
+  beam: boolean,
+): FightState {
   const attack = state.rules.combat.villain_attack;
   const targets =
     attack.baron_target === 'all' ? state.heroes.filter(isAlive) : pickHeroTarget(state);
   let working = state;
 
   for (const target of targets) {
-    working = villainHit(working, target, attack.baron_power_pct, events);
+    working = villainHit(working, target, attack.baron_power_pct, events, false, lane, beam);
   }
   return working;
 }
 
-function phaseMove(state: FightState, events: FightEvent[]): FightState {
+function phaseMove(
+  state: FightState,
+  events: FightEvent[],
+  lane: number,
+  beam: boolean,
+): FightState {
   const move = currentVillainMove(state);
   const collapse = state.rules.combat.beyonder_collapse;
 
@@ -836,7 +993,7 @@ function phaseMove(state: FightState, events: FightEvent[]): FightState {
       move.target === 'all' ? state.heroes.filter(isAlive) : pickHeroTarget(state);
     let working = state;
     for (const target of targets) {
-      working = villainHit(working, target, move.power_pct, events);
+      working = villainHit(working, target, move.power_pct, events, false, lane, beam);
     }
     return {
       ...working,
@@ -863,7 +1020,7 @@ function phaseMove(state: FightState, events: FightEvent[]): FightState {
   let total = 0;
   for (const target of working.heroes.filter(isAlive)) {
     // Unblockable: it bypasses shields entirely.
-    working = villainHit(working, target, move.power_pct, events, true);
+    working = villainHit(working, target, move.power_pct, events, true, lane, beam);
     total += lastDamageTo(target.id, events);
   }
   events.push({ type: 'collapse_resolved', damage: total });
@@ -896,7 +1053,17 @@ function villainHit(
   powerPct: number,
   events: FightEvent[],
   unblockable = false,
+  lane = -1,
+  beam = false,
 ): FightState {
+  // A hero who has been placed in a lane and is standing somewhere else has dodged. A
+  // hero who was never placed is outside the lane system and is hit exactly as before,
+  // so a replay that records no defence resolves the way it always did.
+  if (lane >= 0 && target.lane !== null && target.lane !== lane) {
+    events.push({ type: 'dodged', target_id: target.id, lane: target.lane });
+    return state;
+  }
+
   const roll = nextPercent(state.prng, clampPercent(state.villain.crit));
   const crit = roll.hit;
   let working: FightState = { ...state, prng: roll.state };
@@ -916,8 +1083,19 @@ function villainHit(
     break_mult_pct: working.rules.constants.break_mult_pct,
   });
 
-  const blocked = unblockable ? 0 : Math.min(target.shield, damage);
-  const hpDamage = damage - blocked;
+  // A guard cuts the strike before shields are consulted, so guarding a beam still costs
+  // something but never as much as taking it clean.
+  const defense = working.rules.combat.defense;
+  const guarded = target.guarding;
+  const afterGuard = guarded ? Math.floor((damage * (100 - defense.guard_mitigation_pct)) / 100) : damage;
+  const blocked = unblockable ? 0 : Math.min(target.shield, afterGuard);
+  const hpDamage = afterGuard - blocked;
+  if (guarded) {
+    events.push({ type: 'guarded', target_id: target.id, amount: damage - afterGuard });
+  }
+  if (beam) {
+    events.push({ type: 'beam_fired', lane });
+  }
   const hero: HeroCombatant = {
     ...target,
     hp: Math.max(0, target.hp - hpDamage),
@@ -938,8 +1116,10 @@ function villainHit(
 
   let villain = working.villain;
   const perk = perkFor(working.rules, target.hero_id);
-  const reflectPct = (perk?.reflect_pct ?? 0) + target.reflect_pct;
-  const reflectCap = Math.max(perk?.reflect_cap ?? 0, target.reflect_cap);
+  // A guarded beam reflects from the same mitigated base as any other ward.
+  const beamReflect = guarded && beam ? defense.beam_reflect_pct : 0;
+  const reflectPct = (perk?.reflect_pct ?? 0) + target.reflect_pct + beamReflect;
+  const reflectCap = Math.max(perk?.reflect_cap ?? 0, target.reflect_cap, beamReflect > 0 ? defense.beam_reflect_cap : 0);
   if (reflectPct > 0 && !villain.invulnerable) {
     const reflected = calcCapReflect(
       calcMitigated(damage, target.def),
@@ -949,6 +1129,9 @@ function villainHit(
     if (reflected > 0) {
       villain = { ...villain, hp: Math.max(0, villain.hp - reflected) };
       events.push({ type: 'reflected', target_id: villain.id, amount: reflected });
+      if (beamReflect > 0) {
+        events.push({ type: 'beam_reflected', target_id: villain.id, amount: reflected });
+      }
     }
   }
 

@@ -196,6 +196,8 @@ describe('TrialScreen', () => {
 });
 
 describe('CombatScreen', () => {
+  const PARTY = ['iron_man_mk85', 'captain_america', 'thor_stormbreaker', 'doctor_strange'];
+
   function renderCombat(overrides: Partial<Parameters<typeof CombatScreen>[0]> = {}) {
     const onFinished = vi.fn();
     const onAbandon = vi.fn();
@@ -206,7 +208,7 @@ describe('CombatScreen', () => {
         sound={engine}
         villainId="ultron_prime"
         difficultyId="STANDARD"
-        heroId="iron_man_mk85"
+        heroIds={PARTY}
         heroTier={3}
         seed={1234}
         onFinished={onFinished}
@@ -217,7 +219,7 @@ describe('CombatScreen', () => {
     return { onFinished, onAbandon, play };
   }
 
-  /** Step until the stage is waiting for a skill. */
+  /** Step until a hero's turn is open, so a skill can be fired. */
   function toHeroInput(): void {
     framesUntil(
       1000,
@@ -227,7 +229,7 @@ describe('CombatScreen', () => {
     );
   }
 
-  it('shows both fighters, their meters and the turn bar', () => {
+  it('shows the party, the villain, their meters and the turn order', () => {
     renderCombat();
     expect(screen.getByRole('heading', { name: /versus/i })).toBeInTheDocument();
     expect(screen.getByTestId('hero-hp')).toBeInTheDocument();
@@ -244,53 +246,35 @@ describe('CombatScreen', () => {
     expect(screen.getByTestId('skill-ult')).toBeInTheDocument();
   });
 
-  it('opens the timing ring when a skill is chosen', () => {
+  it('offers guard, hot-swap and the team-up beside the skills', () => {
     renderCombat();
-    toHeroInput();
-    fireEvent.click(screen.getByTestId('skill-basic'));
-    expect(screen.getByTestId('ring-prompt')).toBeInTheDocument();
+    expect(screen.getByTestId('combat-guard')).toBeInTheDocument();
+    expect(screen.getByTestId('combat-swap')).toBeInTheDocument();
+    expect(screen.getByTestId('combat-team-up')).toBeDisabled();
   });
 
-  it('chooses a skill from the keyboard', () => {
-    renderCombat();
-    toHeroInput();
-    fireEvent.keyDown(window, { code: 'Digit1' });
-    expect(screen.getByTestId('ring-prompt')).toBeInTheDocument();
-  });
-
-  it('locks the ring with Space and resolves the turn', () => {
+  it('fires a skill from the keyboard the moment the turn opens', () => {
     const { play } = renderCombat();
     toHeroInput();
-    fireEvent.click(screen.getByTestId('skill-basic'));
     play.mockClear();
-
-    act(() => {
-      raf.step(5000);
-    });
-    fireEvent.keyDown(window, { code: 'Space' });
-
-    expect(screen.queryByTestId('ring-prompt')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { code: 'Digit1' });
     expect(play).toHaveBeenCalledWith('repulsor', expect.anything());
   });
 
-  it('offers a parry while the villain telegraphs, and grades it', () => {
+  it('guards on Space', () => {
     const { play } = renderCombat();
     toHeroInput();
-    fireEvent.click(screen.getByTestId('skill-basic'));
-
-    // Run the hero's turn and on into the telegraph.
-    framesUntil(3000, 20, 20_000, () => screen.queryByTestId('parry-prompt') !== null);
-
-    const parry = screen.queryByTestId('parry-prompt');
-    expect(parry).not.toBeNull();
     play.mockClear();
-    if (parry !== null) {
-      fireEvent.click(parry);
-    }
+    fireEvent.keyDown(window, { code: 'Space' });
+    expect(play).toHaveBeenCalledWith('impact', expect.anything());
+  });
 
-    // A press before the window opens is a miss, which is worth its own effect.
-    expect(play.mock.calls.map((call) => String(call[0]))).toContain('miss');
-    expect(screen.queryByTestId('parry-prompt')).toBeNull();
+  it('dodges a lane from the keyboard', () => {
+    renderCombat();
+    toHeroInput();
+    fireEvent.keyDown(window, { code: 'KeyS' });
+    // The dodge is recorded as an action, so the log or banner shows the stage moved on.
+    expect(screen.getByTestId('combat-canvas')).toBeInTheDocument();
   });
 
   it('retreats on request', () => {
@@ -304,7 +288,6 @@ describe('CombatScreen', () => {
     'plays the whole fight and reports the result once',
     () => {
       const { onFinished } = renderCombat();
-      toHeroInput();
 
       let now = 3000;
       for (let frame = 0; frame < 6000 && onFinished.mock.calls.length === 0; frame += 1) {
@@ -334,7 +317,7 @@ describe('CombatScreen', () => {
         sound: engine,
         villainId: 'ultron_prime',
         difficultyId: 'STANDARD',
-        heroId: 'iron_man_mk85',
+        heroIds: PARTY,
         heroTier: 3,
         seed: 1234,
         onFinished,

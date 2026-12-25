@@ -41,12 +41,18 @@ import {
   calcScore,
   calcTurnBonus,
   canUseAbility,
+  canHotSwap,
   canUseTeamUp,
   completePhaseTransition,
   createFight,
   currentVillainMove,
   isBroken,
+  nextStrikeIsBeam,
+  nextStrikeLane,
+  performGuard,
   performHeroAction,
+  performHotSwap,
+  performLaneChange,
   performTeamUp,
   performVillainAction,
   rankForScore,
@@ -1274,6 +1280,9 @@ describe('replay', () => {
         { kind: 'ability', hero: 1, slot: 'skill' },
         { kind: 'ability', hero: 2, slot: 'ult' },
         { kind: 'team_up', hero: 3, synergy_id: 'mirror_aegis' },
+        { kind: 'lane', hero: 1, lane: 2 },
+        { kind: 'guard', hero: 2 },
+        { kind: 'swap', hero: 3 },
         { kind: 'villain' },
         { kind: 'phase_complete' },
       ],
@@ -1808,5 +1817,174 @@ describe('fixed-step loop', () => {
     clock.flush();
 
     expect(render).not.toHaveBeenCalled();
+  });
+});
+
+// --- Live defence ----------------------------------------------------------
+
+describe('live defence', () => {
+  it('leaves an unplaced hero outside the lane system', () => {
+    // Backwards compatibility: a replay that records no defence resolves exactly as it
+    // did before lanes existed, so an old run is not silently re-scored.
+    const state = fight();
+    const result = performVillainAction(state);
+
+    expect(eventsOfType(result.events, 'dodged')).toHaveLength(0);
+    expect(eventsOfType(result.events, 'damage_dealt').length).toBeGreaterThan(0);
+  });
+
+  it('dodges a strike that lands in another lane', () => {
+    const state = fight();
+    const lane = nextStrikeLane(state);
+    const placed = performLaneChange(state, 'hero_0', (lane + 1) % rules.combat.defense.lanes).state;
+    const result = performVillainAction(placed);
+
+    expect(eventsOfType(result.events, 'dodged')).toHaveLength(1);
+    expect(eventsOfType(result.events, 'damage_dealt')).toHaveLength(0);
+    expect(result.state.heroes[0]?.hp).toBe(placed.heroes[0]?.hp);
+  });
+
+  it('takes the strike when standing in the lane it lands in', () => {
+    const state = fight();
+    const placed = performLaneChange(state, 'hero_0', nextStrikeLane(state)).state;
+    const result = performVillainAction(placed);
+
+    expect(eventsOfType(result.events, 'dodged')).toHaveLength(0);
+    expect(eventsOfType(result.events, 'damage_dealt')).toHaveLength(1);
+  });
+
+  it('walks the strike lane around the lanes in order', () => {
+    const lanes = rules.combat.defense.lanes;
+    let state = fight();
+    const seen: number[] = [];
+    for (let index = 0; index < lanes * 2; index += 1) {
+      seen.push(nextStrikeLane(state));
+      state = performVillainAction(state).state;
+    }
+
+    expect(seen).toEqual(Array.from({ length: lanes * 2 }, (_, index) => index % lanes));
+  });
+
+  it('refuses a lane outside the contract', () => {
+    const state = fight();
+    expect(() => performLaneChange(state, 'hero_0', -1)).toThrow(RangeError);
+    expect(() => performLaneChange(state, 'hero_0', rules.combat.defense.lanes)).toThrow(RangeError);
+    expect(() => performLaneChange(state, 'hero_0', 1.5)).toThrow(RangeError);
+  });
+
+  it('mitigates a guarded strike by the contract share', () => {
+    const state = fight();
+    const lane = nextStrikeLane(state);
+    const placed = performLaneChange(state, 'hero_0', lane).state;
+    const clean = performVillainAction(placed).state;
+    const guarded = performVillainAction(performGuard(placed, 'hero_0').state).state;
+
+    const cleanLoss = (placed.heroes[0]?.hp ?? 0) - (clean.heroes[0]?.hp ?? 0);
+    const guardedLoss = (placed.heroes[0]?.hp ?? 0) - (guarded.heroes[0]?.hp ?? 0);
+    expect(guardedLoss).toBeLessThan(cleanLoss);
+  });
+
+  it('drops a guard when the villain turn it covered ends', () => {
+    const state = performGuard(fight(), 'hero_0').state;
+    const after = performVillainAction(state).state;
+
+    expect(after.heroes[0]?.guarding).toBe(false);
+  });
+
+  it('reflects a guarded beam back at the villain', () => {
+    // Advance to the turn before a beam, then guard it.
+    let state = fight();
+    const every = rules.combat.defense.beam_every_n_villain_turns;
+    for (let index = 0; index < every - 1; index += 1) {
+      state = performVillainAction(state).state;
+    }
+    expect(nextStrikeIsBeam(state)).toBe(true);
+
+    // A Baron picks one hero, so the whole party stands in the strike lane and guards.
+    const lane = nextStrikeLane(state);
+    for (const hero of state.heroes) {
+      state = performLaneChange(state, hero.id, lane).state;
+      state = performGuard(state, hero.id).state;
+    }
+    const result = performVillainAction(state);
+
+    expect(eventsOfType(result.events, 'beam_fired')).toHaveLength(1);
+    expect(eventsOfType(result.events, 'beam_reflected').length).toBeGreaterThan(0);
+  });
+
+  it('does not reflect a beam that was not guarded', () => {
+    let state = fight();
+    const every = rules.combat.defense.beam_every_n_villain_turns;
+    for (let index = 0; index < every - 1; index += 1) {
+      state = performVillainAction(state).state;
+    }
+    const lane = nextStrikeLane(state);
+    for (const hero of state.heroes) {
+      state = performLaneChange(state, hero.id, lane).state;
+    }
+    const result = performVillainAction(state);
+
+    expect(eventsOfType(result.events, 'beam_fired')).toHaveLength(1);
+    expect(eventsOfType(result.events, 'beam_reflected')).toHaveLength(0);
+  });
+
+  it('hot-swaps without consuming a turn and goes on cooldown', () => {
+    const state = fight();
+    const swapped = performHotSwap(state, 'hero_3').state;
+
+    expect(swapped.turn).toBe(state.turn);
+    expect(swapped.heroes[3]?.charge).toBe(rules.combat.hot_swap.charge_grant);
+    expect(swapped.hot_swap_cooldown).toBe(rules.combat.hot_swap.cooldown_turns);
+    expect(canHotSwap(swapped, 'hero_0')).toBe(false);
+  });
+
+  it('makes the queue pick the swapped hero next', () => {
+    const state = fight();
+    const swapped = performHotSwap(state, 'hero_3').state;
+    const advanced = advanceToNextActor(swapped);
+
+    expect(advanced.actorId).toBe('hero_3');
+  });
+
+  it('replays a defended fight identically', () => {
+    const setup = setupFromState(rules, fight(), FULL_PARTY);
+    let state = fight();
+    let replay = createReplay(setup);
+    const events: FightEvent[] = [];
+    const record = (action: ReplayAction): void => {
+      const result = applyAction(state, action);
+      state = result.state;
+      events.push(...result.events);
+      replay = appendAction(replay, action);
+    };
+
+    // Defence is recorded as free interrupts around whatever the queue actually picks.
+    record({ kind: 'lane', hero: 0, lane: 0 });
+    record({ kind: 'guard', hero: 0 });
+    record({ kind: 'swap', hero: 1 });
+
+    for (let step = 0; step < 6 && state.status === 'ongoing'; step += 1) {
+      const advanced = advanceToNextActor(state);
+      if (advanced.actorId === advanced.state.villain.id) {
+        record({ kind: 'villain' });
+        continue;
+      }
+      const hero = advanced.state.heroes.find((entry) => entry.id === advanced.actorId);
+      const slot = ABILITY_SLOTS.find(
+        (candidate) => hero !== undefined && canUseAbility(hero, candidate, rules),
+      );
+      if (hero === undefined || slot === undefined) {
+        throw new Error(`no usable slot for ${advanced.actorId}`);
+      }
+      record({ kind: 'ability', hero: heroIndexOf(advanced.state, hero.id), slot });
+    }
+
+
+    const rerun = runReplay(rules, decodeReplay(encodeReplay(replay)));
+    expect(rerun.state).toEqual(state);
+    expect(rerun.events).toEqual(events);
+    expect(replay.actions.filter((action) => action.kind === 'lane')).toHaveLength(1);
+    expect(replay.actions.filter((action) => action.kind === 'guard')).toHaveLength(1);
+    expect(replay.actions.filter((action) => action.kind === 'swap')).toHaveLength(1);
   });
 });
