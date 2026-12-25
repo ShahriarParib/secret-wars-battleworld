@@ -135,6 +135,70 @@ describe('turns arrive in real time', () => {
   });
 });
 
+describe('aiming', () => {
+  it('offers every contract body part, with none selected to begin with', () => {
+    const combat = live();
+    const view = combat.view();
+
+    expect(view.parts.map((part) => part.id)).toEqual(
+      rules.combat.body_parts.parts.map((part) => part.id),
+    );
+    expect(view.parts.some((part) => part.selected)).toBe(false);
+  });
+
+  it('selects and clears an aim without consuming a turn', () => {
+    const combat = live();
+    advanceUntil(combat, (c) => c.view().phase === 'hero_ready');
+    const turn = combat.fight.turn;
+
+    expect(combat.aim('head')).toBe(true);
+    expect(combat.view().parts.find((part) => part.id === 'head')?.selected).toBe(true);
+    expect(combat.fight.turn).toBe(turn);
+
+    expect(combat.aim(null)).toBe(true);
+    expect(combat.view().parts.some((part) => part.selected)).toBe(false);
+  });
+
+  it('refuses an aim at a part the contract does not list', () => {
+    const combat = live();
+    expect(combat.aim('tail')).toBe(false);
+    expect(combat.view().parts.some((part) => part.selected)).toBe(false);
+  });
+
+  it('records the aim on the ability action, so the server rebuilds the same fight', () => {
+    const combat = live();
+    advanceUntil(combat, (c) => c.view().phase === 'hero_ready');
+    combat.aim('head');
+    expect(combat.cast('basic')).toBe(true);
+
+    playOut(combat);
+    const result = combat.getResult();
+    const actions = decodeReplay(result?.replay ?? '').actions;
+    expect(actions.some((action) => action.kind === 'ability' && action.part === 'head')).toBe(true);
+
+    const rerun = runReplay(rules, decodeReplay(result?.replay ?? ''));
+    expect(rerun.state).toEqual(combat.fight);
+  });
+
+  it('deals more damage aimed at the head than unaimed, from the same seed', () => {
+    const plain = live();
+    advanceUntil(plain, (c) => c.view().phase === 'hero_ready');
+    const before = plain.fight.villain.hp;
+    plain.cast('basic');
+    const plainLoss = before - plain.fight.villain.hp;
+
+    const aimed = live();
+    advanceUntil(aimed, (c) => c.view().phase === 'hero_ready');
+    aimed.aim('head');
+    const aimedBefore = aimed.fight.villain.hp;
+    aimed.cast('basic');
+    const aimedLoss = aimedBefore - aimed.fight.villain.hp;
+
+    expect(plainLoss).toBeGreaterThan(0);
+    expect(aimedLoss).toBeGreaterThan(plainLoss);
+  });
+});
+
 describe('lanes', () => {
   it('starts every hero unplaced, then places them on first use', () => {
     const combat = live();

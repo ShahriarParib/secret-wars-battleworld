@@ -65,6 +65,7 @@ class MatchRepository(Protocol):
         difficulty_id: str,
         seed: int,
         started_at: datetime,
+        hero_tiers: list[int] | None = None,
     ) -> Match:
         """Open a match that has no result yet.
 
@@ -135,4 +136,18 @@ class ProgressionRepository(Protocol):
 
     async def save(self, progression: PlayerProgression) -> PlayerProgression:
         """Persist changes to a progression row."""
+        ...
+
+    async def reload(self, player_id: uuid.UUID) -> PlayerProgression:
+        """Re-read a progression row, replacing a stale identity-map copy."""
+        ...
+
+    async def save_profile(
+        self,
+        *,
+        player_id: uuid.UUID,
+        expected_revision: int,
+        profile: dict[str, Any],
+    ) -> int | None:
+        """Replace a profile at an exact revision, or return None when it changed."""
         ...

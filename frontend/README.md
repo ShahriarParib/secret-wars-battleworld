@@ -7,11 +7,15 @@ Vite 6 + React 19 + TypeScript 5 (strict) + CSS Modules + Vitest.
 ```
 src/
   api/health.ts            typed fetch wrapper for /api/v1/healthz
+  api/client.ts            registration, progression and real-time match API
+  api/progressStore.ts     revision-aware progression cache
   components/              presentational components + CSS Modules
-  engine/                  pure deterministic engine (see below)
+  engine/                  deterministic turn-based, real-time and progression engines
+  game/                    real-time presenter, stage and combat presentation
+  ui/                      title, map, hero, fight, result and replay screens
   styles/global.css        design tokens and app shell styles
   test/setup.ts            Vitest + Testing Library setup
-  App.tsx                  app shell
+  App.tsx                  application flow and authoritative progression sync
 ```
 
 `src/engine/` is pure: no React, no DOM, no clock and no ambient random source —

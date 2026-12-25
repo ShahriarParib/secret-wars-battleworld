@@ -71,7 +71,7 @@ def apply_action(
         hero_id = hero_id_at(advanced, action["hero"])
         if actor_id != hero_id:
             raise ReplayError(f"turn queue picked {actor_id}, replay expected {hero_id}")
-        return sim_engine.perform_hero_action(advanced, hero_id, action["slot"])
+        return sim_engine.perform_hero_action(advanced, hero_id, action["slot"], action.get("part"))
 
     if kind == "villain":
         advanced, actor_id = sim_engine.advance_to_next_actor(state)

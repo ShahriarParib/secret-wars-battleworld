@@ -16,6 +16,7 @@
  * it as unverified; only the server's recomputed result is ever ranked.
  */
 
+import type { Progression } from '../engine/progression';
 import type { Rank } from '../engine/rules';
 
 // --- Wire types ------------------------------------------------------------
@@ -72,6 +73,25 @@ export interface FinishMatchResponse {
   readonly rank: string | null;
   readonly turns_taken: number | null;
   readonly flag_reasons: readonly string[];
+}
+
+/** The server's revision-guarded progression document. */
+export interface ProgressionResponse {
+  readonly revision: number;
+  readonly progression: Progression;
+  readonly barons_defeated: readonly string[];
+}
+
+/** What the server paid for a verified real-time fight. */
+export interface RtFinishMatchResponse extends FinishMatchResponse {
+  readonly progression: Progression | null;
+  readonly progression_revision: number | null;
+  readonly reward: {
+    readonly coins: number;
+    readonly points: number;
+    readonly completed_tasks: readonly string[];
+  } | null;
+  readonly barons_defeated: readonly string[];
 }
 
 export interface LeaderboardEntry {
@@ -304,6 +324,62 @@ function parseFinishMatch(raw: unknown): FinishMatchResponse | null {
   };
 }
 
+function parseProgressionResponse(raw: unknown): ProgressionResponse | null {
+  if (!isRecord(raw) || !isNumber(raw['revision']) || !isRecord(raw['profile'])) {
+    return null;
+  }
+  const defeated = raw['barons_defeated'];
+  if (defeated !== undefined && !Array.isArray(defeated)) {
+    return null;
+  }
+  return {
+    revision: raw['revision'],
+    progression: raw['profile'] as unknown as Progression,
+    barons_defeated: Array.isArray(defeated) ? defeated.filter(isString) : [],
+  };
+}
+
+function parseRtFinishMatch(raw: unknown): RtFinishMatchResponse | null {
+  const base = parseFinishMatch(raw);
+  if (base === null || !isRecord(raw)) {
+    return null;
+  }
+  const progression = raw['progression'];
+  const revision = raw['progression_revision'];
+  const reward = raw['reward'];
+  const defeated = raw['barons_defeated'];
+  if (
+    (progression !== null && !isRecord(progression)) ||
+    (revision !== null && !isNumber(revision)) ||
+    (defeated !== undefined && !Array.isArray(defeated))
+  ) {
+    return null;
+  }
+  let parsedReward: RtFinishMatchResponse['reward'] = null;
+  if (reward !== null) {
+    if (
+      !isRecord(reward) ||
+      !isNumber(reward['coins']) ||
+      !isNumber(reward['points']) ||
+      !Array.isArray(reward['completed_tasks'])
+    ) {
+      return null;
+    }
+    parsedReward = {
+      coins: reward['coins'],
+      points: reward['points'],
+      completed_tasks: reward['completed_tasks'].filter(isString),
+    };
+  }
+  return {
+    ...base,
+    progression: progression === null ? null : (progression as unknown as Progression),
+    progression_revision: revision === null ? null : revision,
+    reward: parsedReward,
+    barons_defeated: Array.isArray(defeated) ? defeated.filter(isString) : [],
+  };
+}
+
 // --- Client ----------------------------------------------------------------
 
 export interface ApiClientOptions {
@@ -414,6 +490,36 @@ export class ApiClient {
     }
   }
 
+  /**
+   * Restore a profile on another device with the bearer token issued at registration.
+   *
+   * The server stores only the token hash, so this is the only way a second device can
+   * reach the same profile. The token replaces whatever profile this device held.
+   */
+  async restore(token: string): Promise<ApiResult<Profile>> {
+    const trimmed = token.trim();
+    if (trimmed.length === 0) {
+      return { ok: false, error: 'Enter a recovery token', status: null };
+    }
+    try {
+      const body = await this.request<unknown>('GET', '/v1/players/me', undefined, trimmed);
+      const parsed = parseMe(body);
+      if (parsed === null) {
+        throw new ApiError('Profile response was malformed', null);
+      }
+      const profile: Profile = {
+        player_id: parsed.player_id,
+        display_name: parsed.display_name,
+        token: trimmed,
+        online: true,
+      };
+      this.setProfile(profile);
+      return { ok: true, value: profile, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
   /** Confirm the stored token still identifies the player. */
   async me(): Promise<ApiResult<MeResponse>> {
     const profile = this.profile();
@@ -474,6 +580,96 @@ export class ApiClient {
       const parsed = parseFinishMatch(body);
       if (parsed === null) {
         throw new ApiError('Finish response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  /** Read the authoritative progression document for the signed-in player. */
+  async progression(): Promise<ApiResult<ProgressionResponse>> {
+    const profile = this.profile();
+    if (profile === null || !profile.online) {
+      return { ok: false, error: 'No online profile', status: null };
+    }
+    try {
+      const body = await this.request<unknown>('GET', '/v1/progression', undefined, profile.token);
+      const parsed = parseProgressionResponse(body);
+      if (parsed === null) {
+        throw new ApiError('Progression response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  /** Spend coins on a level, quoting the revision this device last read. */
+  async levelUp(heroId: string, revision: number): Promise<ApiResult<ProgressionResponse>> {
+    return this.writeProgression('/v1/progression/level-up', { hero_id: heroId, revision });
+  }
+
+  /** Open a server-seeded real-time match. */
+  async startRtMatch(request: StartMatchRequest): Promise<ApiResult<StartMatchResponse>> {
+    const profile = this.profile();
+    if (profile === null) {
+      return { ok: false, error: 'Register before starting a match', status: null };
+    }
+    if (!profile.online) {
+      return { ok: false, error: 'Offline profile cannot start a verified match', status: null };
+    }
+    try {
+      const body = await this.request<unknown>('POST', '/v1/rt/matches/start', request, profile.token);
+      const parsed = parseStartMatch(body);
+      if (parsed === null) {
+        throw new ApiError('Start response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  /** Submit a real-time replay for verification and authoritative crediting. */
+  async finishRtMatch(
+    matchId: string,
+    request: FinishMatchRequest,
+  ): Promise<ApiResult<RtFinishMatchResponse>> {
+    const profile = this.profile();
+    if (profile === null) {
+      return { ok: false, error: 'Register before finishing a match', status: null };
+    }
+    try {
+      const body = await this.request<unknown>(
+        'POST',
+        `/v1/rt/matches/${encodeURIComponent(matchId)}/finish`,
+        request,
+        profile.token,
+      );
+      const parsed = parseRtFinishMatch(body);
+      if (parsed === null) {
+        throw new ApiError('Finish response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  private async writeProgression(
+    path: string,
+    body: unknown,
+  ): Promise<ApiResult<ProgressionResponse>> {
+    const profile = this.profile();
+    if (profile === null || !profile.online) {
+      return { ok: false, error: 'No online profile', status: null };
+    }
+    try {
+      const response = await this.request<unknown>('POST', path, body, profile.token);
+      const parsed = parseProgressionResponse(response);
+      if (parsed === null) {
+        throw new ApiError('Progression response was malformed', null);
       }
       return { ok: true, value: parsed, offline: false };
     } catch (error) {

@@ -54,8 +54,8 @@ def _ids() -> list[str]:
     return [str(v["id"]) for v in VECTORS["vectors"]]
 
 
-def test_twenty_vectors_present() -> None:
-    assert len(VECTORS["vectors"]) == 20
+def test_twenty_two_vectors_present() -> None:
+    assert len(VECTORS["vectors"]) == 22
 
 
 def test_vector_ids_are_unique() -> None:
@@ -86,6 +86,7 @@ def test_vector(vector: dict[str, object]) -> None:
             target_broken=bool(data["target_broken"]),
             crit_mult_pct=_int(data, "crit_mult_pct"),
             break_mult_pct=_int(data, "break_mult_pct"),
+            body_part_pct=_int(data, "body_part_pct"),
         )
         assert result == vector["expected"]
 

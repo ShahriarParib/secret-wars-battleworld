@@ -64,7 +64,13 @@ export interface ReplaySetup {
 
 /** One recorded decision. Hero indices refer to positions in `ReplaySetup.heroes`. */
 export type ReplayAction =
-  | { readonly kind: 'ability'; readonly hero: number; readonly slot: AbilitySlot }
+  | {
+      readonly kind: 'ability';
+      readonly hero: number;
+      readonly slot: AbilitySlot;
+      /** The villain body part aimed at, or absent for an unaimed strike. */
+      readonly part?: string;
+    }
   | { readonly kind: 'team_up'; readonly hero: number; readonly synergy_id: string }
   | { readonly kind: 'lane'; readonly hero: number; readonly lane: number }
   | { readonly kind: 'guard'; readonly hero: number }
@@ -143,7 +149,7 @@ export function applyAction(state: FightState, action: ReplayAction): FightResul
       if (advanced.actorId !== heroId) {
         throw new ReplayError(`turn queue picked ${advanced.actorId}, replay expected ${heroId}`);
       }
-      return performHeroAction(advanced.state, heroId, action.slot);
+      return performHeroAction(advanced.state, heroId, action.slot, action.part);
     }
 
     case 'villain': {
@@ -207,7 +213,10 @@ const SLOT_INDEX: Readonly<Record<AbilitySlot, number>> = { basic: 0, skill: 1, 
 function encodeAction(action: ReplayAction): string {
   switch (action.kind) {
     case 'ability':
-      return `a${action.hero}${SLOT_INDEX[action.slot]}`;
+      // The part is a suffix, so a token without one is exactly the pre-aiming shape.
+      return action.part === undefined
+        ? `a${action.hero}${SLOT_INDEX[action.slot]}`
+        : `a${action.hero}${SLOT_INDEX[action.slot]}:${action.part}`;
     case 'team_up':
       return `t${action.hero}:${action.synergy_id}`;
     case 'lane':
@@ -231,13 +240,15 @@ function decodeAction(token: string): ReplayAction {
     return { kind: 'phase_complete' };
   }
 
-  const ability = /^a(\d+)([012])$/.exec(token);
+  const ability = /^a(\d+)([012])(?::([a-z][a-z0-9_]*))?$/.exec(token);
   if (ability !== null) {
     const slot = ABILITY_SLOTS[Number(ability[2])];
     if (slot === undefined) {
       throw new ReplayError(`bad ability token ${token}`);
     }
-    return { kind: 'ability', hero: Number(ability[1]), slot };
+    return ability[3] === undefined
+      ? { kind: 'ability', hero: Number(ability[1]), slot }
+      : { kind: 'ability', hero: Number(ability[1]), slot, part: ability[3] };
   }
 
   const teamUp = /^t(\d+):([a-z0-9_]+)$/.exec(token);

@@ -37,7 +37,7 @@ import {
   turnsTaken,
 } from '../engine/combatEngine';
 import type { AbilitySlot, GameRules, Hero, Rank } from '../engine/rules';
-import { ABILITY_SLOTS, findHero } from '../engine/rules';
+import { ABILITY_SLOTS, findBodyPart, findHero } from '../engine/rules';
 import type { Replay, ReplayAction } from '../engine/replayRecorder';
 import {
   appendAction,
@@ -118,6 +118,16 @@ export interface VillainView {
   readonly pose: RigPose;
 }
 
+/** One villain body part the player can aim at. */
+export interface AimPartView {
+  readonly id: string;
+  readonly name: string;
+  readonly region: string;
+  readonly damage_pct: number;
+  readonly extra_break_pips: number;
+  readonly selected: boolean;
+}
+
 export interface TelegraphView {
   readonly active: boolean;
   readonly lane: number;
@@ -160,6 +170,7 @@ export interface LiveView {
   readonly teamUpReady: boolean;
   readonly teamUpName: string | null;
   readonly swapReady: boolean;
+  readonly parts: readonly AimPartView[];
   readonly banner: string | null;
   readonly log: readonly string[];
   readonly status: 'ongoing' | 'won' | 'lost';
@@ -230,6 +241,7 @@ export class LiveCombat {
   private guards = 0;
   private reflects = 0;
   private swaps = 0;
+  private aimedPartId: string | null = null;
   private result: LiveResult | null = null;
   private readonly listeners = new Set<(view: LiveView) => void>();
 
@@ -345,10 +357,33 @@ export class LiveCombat {
   }
 
   /**
+   * Aim the next ability at a villain body part, or clear the aim with null.
+   *
+   * Aiming decides nothing on its own: it is a free choice that only reaches the engine
+   * when the next ability action is recorded, so it costs no turn and needs no token.
+   */
+  aim(partId: string | null): boolean {
+    if (this.phase === 'ended') {
+      return false;
+    }
+    if (partId !== null) {
+      try {
+        findBodyPart(this.rules, partId);
+      } catch {
+        return false;
+      }
+    }
+    this.aimedPartId = partId;
+    this.emit();
+    return true;
+  }
+
+  /**
    * Fire the active hero's skill in a slot.
    *
    * The cast goes through `applyAction`, so the engine advances the queue and refuses it
-   * unless the queue picked this hero. That is what keeps CTB authoritative.
+   * unless the queue picked this hero. That is what keeps CTB authoritative. The aimed
+   * part rides along on the same action, so the server re-derives it.
    */
   cast(slot: AbilitySlot): boolean {
     if (this.phase !== 'hero_ready') {
@@ -358,7 +393,11 @@ export class LiveCombat {
     if (hero === undefined || !canUseAbility(hero, slot, this.rules)) {
       return false;
     }
-    if (!this.tryApply({ kind: 'ability', hero: this.activeHeroIndex, slot })) {
+    const action: ReplayAction =
+      this.aimedPartId === null
+        ? { kind: 'ability', hero: this.activeHeroIndex, slot }
+        : { kind: 'ability', hero: this.activeHeroIndex, slot, part: this.aimedPartId };
+    if (!this.tryApply(action)) {
       return false;
     }
     this.heroAction = slot === 'ult' ? 'charge' : 'strike';
@@ -655,6 +694,10 @@ export class LiveCombat {
           if (event.blocked_by_shield > 0) {
             this.vfx.damage(x, y - 40, event.blocked_by_shield, { blocked: true });
           }
+          if (toVillain && event.body_part !== undefined) {
+            const part = findBodyPart(this.rules, event.body_part);
+            this.pushLog(`AIMED — ${part.name} (${String(part.damage_pct)}%)`);
+          }
           break;
         }
         case 'dodged':
@@ -799,6 +842,14 @@ export class LiveCombat {
       teamUpReady: synergy !== undefined,
       teamUpName: synergy?.name ?? null,
       swapReady: active !== undefined && canHotSwap(this.state, this.state.heroes[0]?.id ?? ''),
+      parts: this.rules.combat.body_parts.parts.map((part) => ({
+        id: part.id,
+        name: part.name,
+        region: part.region,
+        damage_pct: part.damage_pct,
+        extra_break_pips: part.extra_break_pips,
+        selected: part.id === this.aimedPartId,
+      })),
       banner: this.banner,
       log: this.log,
       status: this.state.status,

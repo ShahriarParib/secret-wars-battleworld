@@ -253,6 +253,28 @@ describe('CombatScreen', () => {
     expect(screen.getByTestId('combat-team-up')).toBeDisabled();
   });
 
+  it('offers a button for every contract body part, none pressed to begin with', () => {
+    renderCombat();
+    for (const part of rules.combat.body_parts.parts) {
+      const button = screen.getByTestId(`aim-${part.id}`);
+      expect(button).toBeInTheDocument();
+      expect(button).toHaveAttribute('aria-pressed', 'false');
+    }
+  });
+
+  it('toggles an aim from the button and carries it into the recorded replay', () => {
+    const { onFinished } = renderCombat();
+    toHeroInput();
+
+    const head = screen.getByTestId('aim-head');
+    fireEvent.click(head);
+    expect(head).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByTestId('skill-basic'));
+    expect(screen.getByRole('list', { name: 'Combat log' }).textContent).toMatch(/AIMED — Head/);
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
   it('fires a skill from the keyboard the moment the turn opens', () => {
     const { play } = renderCombat();
     toHeroInput();

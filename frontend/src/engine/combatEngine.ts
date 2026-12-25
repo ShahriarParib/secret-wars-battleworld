@@ -22,6 +22,7 @@ import type {
   Ability,
   AbilitySlot,
   Baron,
+  BodyPart,
   CombatantStats,
   Doom,
   DoomPhase,
@@ -32,7 +33,7 @@ import type {
   TierStats,
   VillainMove,
 } from './rules';
-import { findHero, findVillain, heroStatsAt } from './rules';
+import { findBodyPart, findHero, findVillain, heroStatsAt } from './rules';
 
 // --- Pure formulas ---------------------------------------------------------
 
@@ -45,13 +46,15 @@ export interface DamageInput {
   readonly target_broken: boolean;
   readonly crit_mult_pct: number;
   readonly break_mult_pct: number;
+  /** The struck body part's damage scale, or 100 for an unaimed strike. */
+  readonly body_part_pct: number;
 }
 
 /**
  * Outgoing damage, minimum 1.
  *
- * Order is fixed by `formulas.calc_damage`: base, crit, break, then defense mitigation,
- * flooring at each step. Reordering any two steps changes the result.
+ * Order is fixed by `formulas.calc_damage`: base, crit, break, body part, then defense
+ * mitigation, flooring at each step. Reordering any two steps changes the result.
  */
 export function calcDamage(input: DamageInput): number {
   let raw = Math.floor((input.atk * input.power_pct) / 100);
@@ -61,6 +64,7 @@ export function calcDamage(input: DamageInput): number {
   if (input.target_broken) {
     raw = Math.floor((raw * input.break_mult_pct) / 100);
   }
+  raw = Math.floor((raw * input.body_part_pct) / 100);
   const mitigated = Math.floor((raw * 100) / (100 + input.def));
   return Math.max(1, mitigated);
 }
@@ -232,6 +236,8 @@ export type FightEvent =
       readonly amount: number;
       readonly crit: boolean;
       readonly blocked_by_shield: number;
+      /** The body part an aimed hero strike landed on; absent for every other strike. */
+      readonly body_part?: string;
     }
   | { readonly type: 'reflected'; readonly target_id: string; readonly amount: number }
   | { readonly type: 'healed'; readonly target_id: string; readonly amount: number }
@@ -665,11 +671,17 @@ export function turnsTaken(state: FightState): number {
 
 // --- Actions ---------------------------------------------------------------
 
-/** Resolve a hero's turn. */
+/**
+ * Resolve a hero's turn.
+ *
+ * `partId` aims the ability at one of the contract's villain body parts. Omitting it
+ * resolves as the neutral default part, so an unaimed action prices exactly as before.
+ */
 export function performHeroAction(
   state: FightState,
   heroId: string,
   slot: AbilitySlot,
+  partId?: string,
 ): FightResult {
   if (state.status !== 'ongoing') {
     throw new Error('the fight is over');
@@ -690,7 +702,7 @@ export function performHeroAction(
 
   // A hero ability always resolves against the single enemy; "all" only matters when a
   // fight has more than one enemy, which the engine does not model yet.
-  let working = strikeVillain(state, hero, ability, events);
+  let working = strikeVillain(state, hero, ability, events, findBodyPart(state.rules, partId));
   working = applyHeroSelfEffects(working, hero.id, ability, events);
   working = addSynergy(working, state.rules.combat.synergy.gain_by_slot[slot], events);
   working = spendAbility(working, hero.id, slot, ability);
@@ -737,6 +749,8 @@ export function performTeamUp(state: FightState, synergyId: string, actorId: str
         target: 'all',
       },
       events,
+      // A Team-Up is not aimed: it lands on the neutral default part.
+      findBodyPart(state.rules),
     );
   }
 
@@ -831,6 +845,7 @@ function strikeVillain(
   actor: HeroCombatant,
   ability: Ability,
   events: FightEvent[],
+  part: BodyPart,
 ): FightState {
   const perk = perkFor(state.rules, actor.hero_id);
   const critChance = actor.crit + (isBroken(state) ? (perk?.crit_bonus_vs_broken ?? 0) : 0);
@@ -846,6 +861,7 @@ function strikeVillain(
       amount: 0,
       crit,
       blocked_by_shield: 0,
+      body_part: part.id,
     });
     return working;
   }
@@ -858,6 +874,7 @@ function strikeVillain(
     target_broken: isBroken(working),
     crit_mult_pct: working.rules.constants.crit_mult_pct,
     break_mult_pct: working.rules.constants.break_mult_pct,
+    body_part_pct: part.damage_pct,
   });
 
   const blocked = Math.min(working.villain.shield, damage);
@@ -875,13 +892,15 @@ function strikeVillain(
     amount: hpDamage,
     crit,
     blocked_by_shield: blocked,
+    body_part: part.id,
   });
   if (villain.hp === 0) {
     events.push({ type: 'combatant_down', target_id: villain.id });
   }
 
   working = { ...working, villain };
-  working = addArmorPips(working, ability.break_pips + (perk?.extra_break_pips ?? 0), events);
+  const pips = ability.break_pips + part.extra_break_pips + (perk?.extra_break_pips ?? 0);
+  working = addArmorPips(working, pips, events);
   return addRage(working, working.rules.combat.rage.gain_per_hit, events);
 }
 
@@ -1081,6 +1100,8 @@ function villainHit(
     target_broken: false,
     crit_mult_pct: working.rules.constants.crit_mult_pct,
     break_mult_pct: working.rules.constants.break_mult_pct,
+    // Only hero attacks are aimed; a villain strike is never scaled by a body part.
+    body_part_pct: 100,
   });
 
   // A guard cuts the strike before shields are consulted, so guarding a beam still costs

@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AbilitySlot, GameRules } from '../engine/rules';
+import { findBodyPartByRegion } from '../engine/rules';
 import type { SoundEngine } from '../audio/soundEngine';
 import { computeViewport, toLogicalPoint } from '../engine/canvasViewport';
 import {
@@ -26,6 +27,7 @@ import {
   laneGroundY,
 } from '../game/liveCombat';
 import type { LiveResult, LiveView } from '../game/liveCombat';
+import type { RigPlacement } from '../game/vfx/vectorRigs';
 import {
   RIG_PALETTE,
   displayFontStack,
@@ -33,6 +35,8 @@ import {
   glowSprites,
   heroRigKind,
   hexToRgba,
+  rigRegionAt,
+  rigZones,
 } from '../game/vfx/vectorRigs';
 import { Meter } from './Meter';
 import { useRafCanvas } from './useRafCanvas';
@@ -70,6 +74,14 @@ function villainRigKind(villainId: string): 'ultron_prime' {
   void villainId;
   return 'ultron_prime';
 }
+
+/** Where the villain stands. Aimed hits and the drawn rig must agree on it. */
+const VILLAIN_PLACEMENT: RigPlacement = {
+  x: LIVE_VILLAIN_X,
+  y: LIVE_GROUND_Y,
+  scale: 1.4,
+  facing: -1,
+};
 
 /** The comic backdrop the fight is staged on. Static geometry, redrawn each frame. */
 function drawBackdrop(ctx: CanvasRenderingContext2D, width: number, height: number): void {
@@ -185,13 +197,22 @@ export function CombatScreen(props: CombatScreenProps) {
       }
     });
 
-    drawRig(
-      ctx,
-      villainRigKind(villainId),
-      current.villain.pose,
-      { x: LIVE_VILLAIN_X, y: LIVE_GROUND_Y, scale: 1.4, facing: -1 },
-      glowSprites(),
-    );
+    const kind = villainRigKind(villainId);
+    drawRig(ctx, kind, current.villain.pose, VILLAIN_PLACEMENT, glowSprites());
+
+    // The parts the next ability can be aimed at, with the current aim lit.
+    const selected = current.parts.find((part) => part.selected);
+    for (const zone of rigZones(kind, current.villain.pose, VILLAIN_PLACEMENT)) {
+      const aimed = selected !== undefined && selected.region === zone.region;
+      ctx.fillStyle = hexToRgba(
+        aimed ? RIG_PALETTE.perfectGold : RIG_PALETTE.arcCyan,
+        aimed ? 0.28 : 0.1,
+      );
+      ctx.fillRect(zone.x, zone.y, zone.width, zone.height);
+      ctx.lineWidth = aimed ? 4 : 2;
+      ctx.strokeStyle = hexToRgba(aimed ? RIG_PALETTE.perfectGold : RIG_PALETTE.arcCyan, 0.9);
+      ctx.strokeRect(zone.x, zone.y, zone.width, zone.height);
+    }
 
     combat.vfx.draw(ctx);
     ctx.restore();
@@ -230,7 +251,8 @@ export function CombatScreen(props: CombatScreenProps) {
     [combat],
   );
 
-  // A pointer on the canvas is a lane choice: the nearest ground line wins.
+  // A pointer on the canvas is a body-part aim when it lands on the villain, and a lane
+  // choice otherwise: the nearest ground line wins.
   const pickLane = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
@@ -248,7 +270,21 @@ export function CombatScreen(props: CombatScreenProps) {
         (event.clientX - rect.left) * viewport.pixel_ratio,
         (event.clientY - rect.top) * viewport.pixel_ratio,
       );
-      const lanes = combat.view().lanes;
+      const current = combat.view();
+      const region = rigRegionAt(
+        villainRigKind(villainId),
+        current.villain.pose,
+        VILLAIN_PLACEMENT,
+        point,
+      );
+      if (region !== null) {
+        const part = findBodyPartByRegion(rules, region);
+        if (part !== undefined) {
+          combat.aim(part.id);
+          return;
+        }
+      }
+      const lanes = current.lanes;
       let best = 0;
       for (let lane = 1; lane < lanes; lane += 1) {
         if (
@@ -259,7 +295,7 @@ export function CombatScreen(props: CombatScreenProps) {
       }
       combat.setLane(best);
     },
-    [combat],
+    [combat, rules, villainId],
   );
 
   useEffect(() => {
@@ -423,6 +459,27 @@ export function CombatScreen(props: CombatScreenProps) {
             <li key={`${String(index)}-${line}`}>{line}</li>
           ))}
         </ul>
+      </div>
+
+      <div className={styles.aim} role="group" aria-label="Aim at a body part">
+        {view.parts.map((part) => (
+          <button
+            key={part.id}
+            type="button"
+            className={`${styles.aimPart} ${part.selected ? styles.aimSelected : ''}`}
+            aria-pressed={part.selected}
+            onClick={() => {
+              combat.aim(part.selected ? null : part.id);
+            }}
+            data-testid={`aim-${part.id}`}
+          >
+            <span className={styles.skillName}>{part.name}</span>
+            <span className={styles.skillMeta}>
+              {part.damage_pct}% damage
+              {part.extra_break_pips > 0 ? ` · +${String(part.extra_break_pips)} pip` : ''}
+            </span>
+          </button>
+        ))}
       </div>
 
       <div className={styles.controls}>

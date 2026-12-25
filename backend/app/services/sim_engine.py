@@ -185,6 +185,7 @@ def calc_damage(
     target_broken: bool,
     crit_mult_pct: int,
     break_mult_pct: int,
+    body_part_pct: int = 100,
 ) -> int:
     """Outgoing damage, minimum 1. Each step floors, in the contract's order."""
     raw = atk * power_pct // 100
@@ -192,8 +193,22 @@ def calc_damage(
         raw = raw * crit_mult_pct // 100
     if target_broken:
         raw = raw * break_mult_pct // 100
+    raw = raw * body_part_pct // 100
     mitigated = raw * 100 // (100 + def_)
     return max(1, mitigated)
+
+
+def find_body_part(rules: dict[str, Any], part_id: str | None = None) -> dict[str, Any]:
+    """The villain body part an aimed attack names, or the neutral default.
+
+    Mirrors ``findBodyPart`` in ``frontend/src/engine/rules.ts``.
+    """
+    block = _mapping(rules["combat"]["body_parts"], "body_parts")
+    wanted = _as_str(block["default_id"], "body_parts.default_id") if part_id is None else part_id
+    for entry in block["parts"]:
+        if entry["id"] == wanted:
+            return _mapping(entry, "body_parts.part")
+    raise EngineError(f"unknown body part {wanted}")
 
 
 def calc_mitigated(raw: int, def_: int) -> int:
@@ -632,9 +647,9 @@ def next_strike_is_beam(state: FightState) -> bool:
 
 
 def perform_hero_action(
-    state: FightState, hero_id: str, slot: str
+    state: FightState, hero_id: str, slot: str, part_id: str | None = None
 ) -> tuple[FightState, list[Event]]:
-    """Resolve a hero's turn."""
+    """Resolve a hero's turn, optionally aimed at one villain body part."""
     if state.status != "ongoing":
         raise EngineError("the fight is over")
     hero = next((entry for entry in state.heroes if entry.id == hero_id), None)
@@ -649,7 +664,7 @@ def perform_hero_action(
         {"type": "ability_used", "actor_id": hero.id, "ability_id": ability["id"]},
     ]
 
-    working = _strike_villain(state, hero, ability, events)
+    working = _strike_villain(state, hero, ability, events, find_body_part(state.rules, part_id))
     working = _apply_hero_self_effects(working, hero.id, ability, events)
     gain = _int_field(
         _mapping(state.rules["combat"]["synergy"]["gain_by_slot"], "gain_by_slot"),
@@ -693,6 +708,8 @@ def perform_team_up(
                 "target": "all",
             },
             events,
+            # A Team-Up is not aimed: it lands on the neutral default part.
+            find_body_part(state.rules),
         )
 
     shield_hp = synergy.get("shield_hp")
@@ -795,7 +812,11 @@ def _clamp_percent(value: int) -> int:
 
 
 def _strike_villain(
-    state: FightState, actor: HeroState, ability: dict[str, Any], events: list[Event]
+    state: FightState,
+    actor: HeroState,
+    ability: dict[str, Any],
+    events: list[Event],
+    part: dict[str, Any],
 ) -> FightState:
     perk = perk_for(state.rules, actor.hero_id)
     bonus = 0
@@ -815,6 +836,7 @@ def _strike_villain(
                 "amount": 0,
                 "crit": crit,
                 "blocked_by_shield": 0,
+                "body_part": part["id"],
             }
         )
         return working
@@ -828,6 +850,7 @@ def _strike_villain(
         target_broken=is_broken(working),
         crit_mult_pct=_int_field(constants, "crit_mult_pct", "constants"),
         break_mult_pct=_int_field(constants, "break_mult_pct", "constants"),
+        body_part_pct=_int_field(part, "damage_pct", "part.damage_pct"),
     )
 
     blocked = min(working.villain.shield, damage)
@@ -846,6 +869,7 @@ def _strike_villain(
             "amount": hp_damage,
             "crit": crit,
             "blocked_by_shield": blocked,
+            "body_part": part["id"],
         }
     )
     if villain.hp == 0:
@@ -855,9 +879,12 @@ def _strike_villain(
     extra_pips = 0
     if perk is not None:
         extra_pips = _as_int(perk.get("extra_break_pips", 0), "perk.extra_break_pips")
-    working = _add_armor_pips(
-        working, _int_field(ability, "break_pips", "ability") + extra_pips, events
+    pips = (
+        _int_field(ability, "break_pips", "ability")
+        + _int_field(part, "extra_break_pips", "part.extra_break_pips")
+        + extra_pips
     )
+    working = _add_armor_pips(working, pips, events)
 
     rage = _mapping(working.rules["combat"]["rage"], "rage")
     return _add_rage(working, _int_field(rage, "gain_per_hit", "rage"), events)

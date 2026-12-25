@@ -95,11 +95,16 @@ class SqlMatchRepository:
         difficulty_id: str,
         seed: int,
         started_at: datetime,
+        hero_tiers: list[int] | None = None,
     ) -> Match:
+        stored_heroes: dict[str, Any] = {"ids": hero_ids}
+        if hero_tiers is not None:
+            # Real-time verification binds the exact tier the server authorized at start.
+            stored_heroes["tiers"] = hero_tiers
         match = Match(
             player_id=player_id,
             villain_id=villain_id,
-            hero_ids={"ids": hero_ids},
+            hero_ids=stored_heroes,
             difficulty_id=difficulty_id,
             status="in_progress",
             started_at=started_at,
@@ -247,3 +252,42 @@ class SqlProgressionRepository:
         self._session.add(progression)
         await self._session.flush()
         return progression
+
+    async def reload(self, player_id: uuid.UUID) -> PlayerProgression:
+        """Re-read a progression row, replacing any stale identity-map copy."""
+        result = await self._session.execute(
+            select(PlayerProgression)
+            .where(PlayerProgression.player_id == player_id)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one()
+
+    async def save_profile(
+        self,
+        *,
+        player_id: uuid.UUID,
+        expected_revision: int,
+        profile: dict[str, Any],
+    ) -> int | None:
+        """Replace the stored profile, or return None when another device got there first.
+
+        The ``WHERE profile_revision = expected_revision`` guard is the whole point: two
+        devices that both read revision 3 cannot both write. The database serialises the
+        two updates, one matches a row and the other matches nothing, so the loser is told
+        to re-read instead of quietly discarding the winner's progress.
+        """
+        statement = (
+            update(PlayerProgression)
+            .where(
+                PlayerProgression.player_id == player_id,
+                PlayerProgression.profile_revision == expected_revision,
+            )
+            .values(profile=profile, profile_revision=expected_revision + 1)
+            .returning(PlayerProgression.profile_revision)
+        )
+        result = await self._session.execute(statement)
+        revision = result.scalar_one_or_none()
+        if revision is None:
+            return None
+        await self._session.flush()
+        return int(revision)

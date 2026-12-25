@@ -148,3 +148,37 @@ def test_scoring_check_catches_a_changed_difficulty_multiplier(rules: dict[str, 
     errors = contract_check.check_scoring(broken)
 
     assert any("difficulty multipliers" in error for error in errors)
+
+
+def test_body_parts_check_passes_on_the_shipped_contract(rules: dict[str, Any]) -> None:
+    assert contract_check.check_body_parts(rules) == []
+
+
+def test_body_parts_check_catches_a_non_neutral_default(rules: dict[str, Any]) -> None:
+    broken = copy.deepcopy(rules)
+    broken["combat"]["body_parts"]["default_id"] = "head"
+
+    errors = contract_check.check_body_parts(broken)
+
+    assert any("neutral part" in error for error in errors)
+
+
+def test_body_parts_check_catches_an_unlisted_default(rules: dict[str, Any]) -> None:
+    broken = copy.deepcopy(rules)
+    broken["combat"]["body_parts"]["default_id"] = "tail"
+
+    errors = contract_check.check_body_parts(broken)
+
+    assert any("is not one of" in error for error in errors)
+
+
+def test_body_parts_check_catches_duplicate_ids_and_regions(rules: dict[str, Any]) -> None:
+    broken = copy.deepcopy(rules)
+    parts = broken["combat"]["body_parts"]["parts"]
+    parts[1]["id"] = parts[0]["id"]
+    parts[2]["region"] = parts[0]["region"]
+
+    errors = contract_check.check_body_parts(broken)
+
+    assert any("ids must be unique" in error for error in errors)
+    assert any("regions must be unique" in error for error in errors)

@@ -75,10 +75,13 @@ describe('TitleScreen', () => {
   function renderTitle(profileName: string | null = null) {
     const onStart = vi.fn();
     const onLeaderboard = vi.fn();
+    const client = silentClient();
     render(
       <TitleScreen
         rules={rules}
+        client={client}
         profileName={profileName}
+        profileToken={profileName === null ? null : 'recovery-token'}
         onStart={onStart}
         onLeaderboard={onLeaderboard}
       />,
@@ -103,11 +106,15 @@ describe('TitleScreen', () => {
     expect(screen.getByText('Signed in as Tony')).toBeInTheDocument();
   });
 
-  it('calls back on both buttons', () => {
+  it('registers a callsign and calls back on both buttons', async () => {
     const { onStart, onLeaderboard } = renderTitle();
+    fireEvent.change(screen.getByLabelText('Callsign'), { target: { value: 'Tony Stark' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enter Battleworld' }));
     fireEvent.click(screen.getByRole('button', { name: 'Hall of Records' }));
-    expect(onStart).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(onStart).toHaveBeenCalledTimes(1);
+    });
     expect(onLeaderboard).toHaveBeenCalledTimes(1);
   });
 
@@ -240,13 +247,17 @@ describe('BattleworldMap', () => {
     expect(screen.getByText('Dome sealed')).toBeInTheDocument();
   });
 
-  it('opens only the Ultron-Prime domain in this slice', () => {
+  it('opens every Baron domain and names the one that was chosen', () => {
     const { onDomain } = renderMap();
+    const barons = rules.villains.filter((villain) => villain.baron);
     const assault = screen.getAllByRole('button', { name: 'Assault' });
-    expect(assault).toHaveLength(1);
-    fireEvent.click(assault[0] as HTMLElement);
-    expect(onDomain).toHaveBeenCalledWith('ultron_prime');
-    expect(screen.getAllByRole('button', { name: 'Locked' })).toHaveLength(3);
+    expect(assault).toHaveLength(barons.length);
+
+    barons.forEach((baron, index) => {
+      fireEvent.click(assault[index] as HTMLElement);
+      expect(onDomain).toHaveBeenCalledWith(baron.id);
+    });
+    expect(onDomain).toHaveBeenCalledTimes(barons.length);
   });
 
   it('starts whichever trial was chosen', () => {

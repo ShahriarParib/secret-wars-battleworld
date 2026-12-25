@@ -23,7 +23,7 @@ REPLAY_PREFIX: Final = "swb-replay"
 ABILITY_SLOTS: Final[tuple[str, ...]] = ("basic", "skill", "ult")
 _SLOT_INDEX: Final[dict[str, int]] = {slot: index for index, slot in enumerate(ABILITY_SLOTS)}
 
-_ABILITY_TOKEN: Final = re.compile(r"^a(\d+)([012])$")
+_ABILITY_TOKEN: Final = re.compile(r"^a(\d+)([012])(?::([a-z][a-z0-9_]*))?$")
 _TEAM_UP_TOKEN: Final = re.compile(r"^t(\d+):([a-z0-9_]+)$")
 _HERO_ENTRY: Final = re.compile(r"^([a-z0-9_]+):(\d+)$")
 
@@ -85,7 +85,9 @@ def _encode_action(action: dict[str, Any]) -> str:
         slot = action["slot"]
         if slot not in _SLOT_INDEX:
             raise ReplayError(f"unknown ability slot {slot!r}")
-        return f"a{action['hero']}{_SLOT_INDEX[slot]}"
+        part = action.get("part")
+        token = f"a{action['hero']}{_SLOT_INDEX[slot]}"
+        return token if part is None else f"{token}:{part}"
     if kind == "team_up":
         return f"t{action['hero']}:{action['synergy_id']}"
     if kind == "lane":
@@ -107,7 +109,16 @@ def _decode_action(token: str) -> dict[str, Any]:
     ability = _ABILITY_TOKEN.match(token)
     if ability is not None:
         slot = ABILITY_SLOTS[int(ability.group(2))]
-        return {"kind": "ability", "hero": int(ability.group(1)), "slot": slot}
+        action: dict[str, Any] = {
+            "kind": "ability",
+            "hero": int(ability.group(1)),
+            "slot": slot,
+        }
+        # The part is a suffix, so a token without one is the pre-aiming shape and
+        # resolves as the neutral default part.
+        if ability.group(3) is not None:
+            action["part"] = ability.group(3)
+        return action
 
     team_up = _TEAM_UP_TOKEN.match(token)
     if team_up is not None:

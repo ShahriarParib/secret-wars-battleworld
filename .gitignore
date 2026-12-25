@@ -47,3 +47,6 @@ Thumbs.db
 # docs/PUKU_SKILLS_LOG.md.
 .puku/journey.mjs
 .puku/journey-shots/
+.puku/*-journey.mjs
+.puku/*-shots/
+.puku/*-shots-*/

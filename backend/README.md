@@ -1,7 +1,7 @@
 # Secret Wars: Battleworld — API
 
-FastAPI service for Battleworld: contract metadata, player registration, and the
-persistence layer the leaderboard and run validation will build on.
+FastAPI service for Battleworld: contract metadata, player registration,
+progression, and server-authoritative real-time match verification.
 
 ## Stack
 
@@ -35,10 +35,17 @@ app/
   services/
     rules_loader.py        validates and caches contracts/game_rules.v1.json
     tokens.py              one-time bearer tokens, SHA-256 hashed at rest
+    progression.py         pure profile validation, level-ups and fight rewards
+    rt_engine.py           deterministic real-time combat engine
+    rt_replay_codec.py     compact real-time replay decoding
+    rt_replay_runner.py    replay execution
+    rt_anti_cheat.py       setup, timing, claim and tier verification
   api/v1/
     meta.py                GET /api/v1/meta/rules (+ ETag)
     players.py             POST /api/v1/players/register, GET /api/v1/players/me
-migrations/                Alembic environment + 0001_initial_schema
+    progression.py         GET /api/v1/progression, POST /api/v1/progression/level-up
+    rt_matches.py          real-time match start and verified finish
+migrations/                Alembic environment + revisions through 0003_player_profile
 tests/                     pytest suite (SQLite, no containers needed)
 ```
 
@@ -69,8 +76,9 @@ uv run python ../scripts/contract_check.py
 `contract_check.py` validates the contract against its schema and its
 invariants (roster, tier shape, relic ownership, Doom's 3900 HP across three
 phases, rank cutoffs, difficulty multipliers). `../scripts/gen_parity_vectors.py`
-regenerates `contracts/parity_vectors.json`; the generated file is committed and
-CI fails if regeneration changes it.
+regenerates `contracts/parity_vectors.json`; `../scripts/gen_rt_parity.py`
+regenerates `contracts/rt_parity_vectors.json`. Both generated files are
+committed and CI fails if regeneration changes them.
 
 ## Migrations
 

@@ -32,6 +32,8 @@ import {
   heroRigKind,
   poseAngles,
   rigHeight,
+  rigRegionAt,
+  rigZones,
 } from './vectorRigs';
 import type { GlowSprites, RigKind, RigPose } from './vectorRigs';
 
@@ -172,23 +174,39 @@ describe('poses', () => {
   });
 });
 
+/** Build a proportions record; the shape mirrors the one `drawRig` reads from a rig. */
+function proportionsFor(
+  hipHeight: number,
+  torso: number,
+  shoulderWidth: number,
+  hipWidth: number,
+  upperArm: number,
+  foreArm: number,
+  thigh: number,
+  shin: number,
+  neck: number,
+  headRadius: number,
+): Parameters<typeof buildSkeleton>[1] {
+  return { hipHeight, torso, shoulderWidth, hipWidth, upperArm, foreArm, thigh, shin, neck, headRadius };
+}
+
 /** The proportions a rig uses, read back through a skeleton so the test needs no export. */
 function proportionsOf(kind: RigKind): Parameters<typeof buildSkeleton>[1] {
   // `drawRig` picks the proportions from the kind; this mirrors that choice for the tests
   // that reason about geometry directly.
-  const hipHeight = kind === 'ultron_prime' ? 124 : 112;
-  return {
-    hipHeight,
-    torso: kind === 'ultron_prime' ? 70 : 62,
-    shoulderWidth: kind === 'ultron_prime' ? 54 : 44,
-    hipWidth: kind === 'ultron_prime' ? 28 : 24,
-    upperArm: kind === 'ultron_prime' ? 40 : 36,
-    foreArm: kind === 'ultron_prime' ? 38 : 34,
-    thigh: kind === 'ultron_prime' ? 58 : 52,
-    shin: kind === 'ultron_prime' ? 60 : 54,
-    neck: kind === 'ultron_prime' ? 20 : 16,
-    headRadius: kind === 'ultron_prime' ? 18 : 19,
+  const proportions: Readonly<Record<RigKind, ReturnType<typeof proportionsFor>>> = {
+    iron_man_mk85: proportionsFor(112, 62, 44, 24, 36, 34, 52, 54, 16, 19),
+    captain_america: proportionsFor(112, 62, 44, 24, 36, 34, 52, 54, 16, 19),
+    thor_stormbreaker: proportionsFor(112, 62, 44, 24, 36, 34, 52, 54, 16, 19),
+    doctor_strange: proportionsFor(112, 62, 44, 24, 36, 34, 52, 54, 16, 19),
+    ultron_prime: proportionsFor(124, 70, 54, 28, 40, 38, 58, 60, 20, 18),
+    baron_mordo: proportionsFor(118, 66, 46, 25, 38, 36, 55, 57, 17, 18),
+    baron_maestro: proportionsFor(120, 78, 72, 34, 48, 46, 58, 58, 14, 21),
+    proxima_midnight: proportionsFor(128, 68, 46, 24, 40, 38, 60, 62, 19, 17),
+    god_emperor_doom: proportionsFor(128, 74, 60, 30, 43, 41, 59, 61, 18, 20),
+    repair_drone: proportionsFor(112, 62, 44, 24, 36, 34, 52, 54, 16, 19),
   };
+  return proportions[kind];
 }
 
 describe('rigs', () => {
@@ -206,6 +224,10 @@ describe('rigs', () => {
       'thor_stormbreaker',
       'doctor_strange',
       'ultron_prime',
+      'baron_mordo',
+      'baron_maestro',
+      'proxima_midnight',
+      'god_emperor_doom',
       'repair_drone',
     ]);
     expect(rigHeight('iron_man_mk85')).toBeGreaterThan(0);
@@ -427,4 +449,75 @@ describe('VfxDirector', () => {
   it('shouts only the three comic words', () => {
     expect([...ONOMATOPOEIA]).toEqual(['ZAP-POW!', 'CRAAACK!', 'CLANG!']);
   });
+});
+
+describe('aim zones', () => {
+  const PLACEMENT = { x: 950, y: 560, scale: 1.4, facing: -1 } as const;
+
+  it('offers every contract region once, in hit-test order', () => {
+    for (const kind of RIG_KINDS) {
+      const zones = rigZones(kind, IDLE, PLACEMENT);
+      expect(zones[0]?.region).toBe('head');
+      expect(zones[zones.length - 1]?.region).toBe('leg');
+      expect(new Set(zones.map((zone) => zone.region))).toEqual(
+        new Set(['head', 'chest', 'arm', 'leg']),
+      );
+      for (const zone of zones) {
+        expect(zone.width, `${kind} ${zone.region}`).toBeGreaterThan(0);
+        expect(zone.height, `${kind} ${zone.region}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  /** The middle of a zone, which is inside it whatever the zone's position. */
+  function centreOf(zone: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) {
+    return { x: zone.x + zone.width / 2, y: zone.y + zone.height / 2 };
+  }
+
+  it('resolves a point in the middle of a zone to that region and a miss to null', () => {
+    for (const kind of RIG_KINDS) {
+      for (const zone of rigZones(kind, IDLE, PLACEMENT)) {
+        expect(rigRegionAt(kind, IDLE, PLACEMENT, centreOf(zone)), `${kind} ${zone.region}`).toBe(
+          zone.region,
+        );
+      }
+      expect(rigRegionAt(kind, IDLE, PLACEMENT, { x: -500, y: -500 })).toBeNull();
+    }
+  });
+
+  it('keeps the chest clickable down the spine between the shoulders', () => {
+    // One box around both arms would span the shoulders and swallow the chest, so a
+    // click on the villain's spine has to resolve to the chest, not to an arm.
+    const chest = rigZones('ultron_prime', IDLE, PLACEMENT).find(
+      (zone) => zone.region === 'chest',
+    );
+    if (chest === undefined) {
+      throw new Error('rig zones are missing the chest');
+    }
+    expect(rigRegionAt('ultron_prime', IDLE, PLACEMENT, centreOf(chest))).toBe('chest');
+  });
+
+  it('gives every part a clickable point at the shipped villain placement', () => {
+    // The stage lays the villain out at PLACEMENT and asks which part a click is on, so
+    // each region has to be reachable there and the boxes must not be stacked on top of
+    // one another: a rig change that buried the head under an arm would silently make
+    // that part unreachable with the mouse.
+    const zones = rigZones('ultron_prime', IDLE, PLACEMENT);
+    const reached = new Set(
+      zones.map((zone) => rigRegionAt('ultron_prime', IDLE, PLACEMENT, centreOf(zone))),
+    );
+
+    expect(reached).toEqual(new Set(['head', 'chest', 'arm', 'leg']));
+  });
+
+  it('follows the rig when it is mirrored or moved', () => {
+    const right = rigZones('ultron_prime', IDLE, { x: 0, y: 0, scale: 1 });
+    const left = rigZones('ultron_prime', IDLE, { x: 0, y: 0, scale: 1, facing: -1 });
+    const moved = rigZones('ultron_prime', IDLE, { x: 100, y: 0, scale: 1 });
+
+    expect(right.map((zone) => zone.region)).toEqual(left.map((zone) => zone.region));
+    expect(moved[0]?.x).toBeCloseTo((right[0]?.x ?? 0) + 100, 6);
+    expect(left[0]?.x).toBeCloseTo(-(right[0]?.x ?? 0) - (right[0]?.width ?? 0), 6);
+  });
+
 });

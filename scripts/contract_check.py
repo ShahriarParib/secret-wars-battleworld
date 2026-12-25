@@ -306,6 +306,40 @@ def check_live(rules: dict[str, Any]) -> list[str]:
     return errors
 
 
+def check_body_parts(rules: dict[str, Any]) -> list[str]:
+    """Validate the aimed-attack block the engine scales a hit by.
+
+    The default part is the one an ability action that names no part resolves against, so
+    it has to be neutral: any other value would silently re-price every replay recorded
+    before aiming existed.
+    """
+    errors: list[str] = []
+    block = rules["combat"]["body_parts"]
+    parts = block["parts"]
+    ids = [part["id"] for part in parts]
+
+    if len(ids) != len(set(ids)):
+        errors.append(f"combat.body_parts.parts ids must be unique, got {ids}")
+
+    by_id = {part["id"]: part for part in parts}
+    regions = [part["region"] for part in parts]
+    if len(regions) != len(set(regions)):
+        errors.append(f"combat.body_parts.parts regions must be unique, got {regions}")
+
+    default = by_id.get(block["default_id"])
+    if default is None:
+        errors.append(
+            f"combat.body_parts.default_id {block['default_id']!r} is not one of {sorted(by_id)}"
+        )
+    elif default["damage_pct"] != 100 or default["extra_break_pips"] != 0:
+        errors.append(
+            "combat.body_parts.default_id must name a neutral part "
+            f"(damage_pct 100, extra_break_pips 0), got {default}"
+        )
+
+    return errors
+
+
 def check_trials(rules: dict[str, Any]) -> list[str]:
     """Validate the Arc Calibration mini-game tuning.
 
@@ -345,7 +379,43 @@ def check_trials(rules: dict[str, Any]) -> list[str]:
     if not cutoffs["S"] >= cutoffs["A"] >= cutoffs["B"]:
         errors.append(f"{ARC_TRIAL_ID}.rank_cutoffs must be descending")
 
-    errors += check_mini_trials(rules)
+    return errors
+
+
+def check_progression(rules: dict[str, Any]) -> list[str]:
+    """Validate the persistent-progression block the profile and the hero card read.
+
+    A level buys a tier, so the cost table and the top level have to line up with the
+    tier ladder. A task naming a hero the roster does not have could never be completed,
+    so it fails here rather than silently never paying out.
+    """
+    errors: list[str] = []
+    progression = rules["progression"]
+    max_level = progression["max_level"]
+
+    top_tier = max(tier["tier"] for hero in rules["heroes"] for tier in hero["tiers"])
+    if max_level - 1 != top_tier:
+        errors.append(
+            f"progression.max_level must be one above the top tier ({top_tier}), got {max_level}"
+        )
+
+    costs = progression["level_up_cost"]
+    if len(costs) != max_level - 1:
+        errors.append(
+            f"progression.level_up_cost must hold max_level - 1 entries, got {len(costs)}"
+        )
+
+    hero_ids = {hero["id"] for hero in rules["heroes"]}
+    task_ids: set[str] = set()
+    for task in progression["tasks"]:
+        if task["id"] in task_ids:
+            errors.append(f"progression.tasks: duplicate task id {task['id']}")
+        task_ids.add(task["id"])
+        if task["hero_id"] not in hero_ids:
+            errors.append(f"progression.tasks.{task['id']}: unknown hero {task['hero_id']}")
+        if task["goal"] < 1:
+            errors.append(f"progression.tasks.{task['id']}: goal must be positive")
+
     return errors
 
 
@@ -437,7 +507,10 @@ def main() -> int:
         *check_scoring(rules),
         *check_timing(rules),
         *check_live(rules),
+        *check_body_parts(rules),
+        *check_progression(rules),
         *check_trials(rules),
+        *check_mini_trials(rules),
     ]
 
     if errors:

@@ -90,6 +90,8 @@ import {
   RANKS,
   RulesContractError,
   availableSynergies,
+  findBodyPart,
+  findBodyPartByRegion,
   findHero,
   findVillain,
   heroStatsAt,
@@ -102,6 +104,7 @@ import type { GameRules } from '../rules';
 import {
   GAME_STATES,
   InvalidTransitionError,
+  canSelectHero,
   canSelectVillain,
   createGameMachine,
   doomId,
@@ -155,6 +158,8 @@ function flag(input: Readonly<Record<string, number | boolean | string>>, key: s
 const BARON_IDS = rules.gates.doomstadt.baron_ids;
 const DOOM_ID = doomId(rules);
 const ULTRON = 'ultron_prime';
+const IRON_MAN = 'iron_man_mk85';
+const CAPTAIN = 'captain_america';
 
 const FULL_PARTY: readonly HeroSetup[] = [
   { hero_id: 'iron_man_mk85', tier: 3 },
@@ -316,7 +321,7 @@ describe('prng', () => {
 describe('combat formulas', () => {
   it('matches every calcDamage parity vector', () => {
     const vectors = vectorsOf('calcDamage');
-    expect(vectors).toHaveLength(6);
+    expect(vectors).toHaveLength(8);
 
     for (const vector of vectors) {
       const input = vector.input;
@@ -329,6 +334,7 @@ describe('combat formulas', () => {
           target_broken: flag(input, 'target_broken'),
           crit_mult_pct: num(input, 'crit_mult_pct'),
           break_mult_pct: num(input, 'break_mult_pct'),
+          body_part_pct: num(input, 'body_part_pct'),
         }),
         vector.id,
       ).toBe(vector.expected);
@@ -394,9 +400,9 @@ describe('combat formulas', () => {
     }
   });
 
-  it('covers all 20 parity vectors', () => {
-    expect(parity.vectors).toHaveLength(20);
-    expect(new Set(parity.vectors.map((vector) => vector.id)).size).toBe(20);
+  it('covers all 22 parity vectors', () => {
+    expect(parity.vectors).toHaveLength(22);
+    expect(new Set(parity.vectors.map((vector) => vector.id)).size).toBe(22);
   });
 
   it('never returns a negative turn bonus', () => {
@@ -435,6 +441,72 @@ describe('rules', () => {
   it('rejects a mistyped field', () => {
     const broken = { ...rules, constants: { ...rules.constants, crit_mult_pct: '150' } };
     expect(() => parseRules(broken)).toThrow(/crit_mult_pct/);
+  });
+
+  it('loads a neutral default body part', () => {
+    const { parts, default_id: defaultId } = rules.combat.body_parts;
+    const fallback = findBodyPart(rules);
+
+    expect(fallback.id).toBe(defaultId);
+    expect(fallback.damage_pct).toBe(100);
+    expect(fallback.extra_break_pips).toBe(0);
+    expect(parts.length).toBeGreaterThan(1);
+  });
+
+  it('rejects a default body part that is not neutral', () => {
+    const broken = {
+      ...rules,
+      combat: {
+        ...rules.combat,
+        body_parts: {
+          ...rules.combat.body_parts,
+          default_id: rules.combat.body_parts.parts[0]?.id ?? 'head',
+        },
+      },
+    };
+    expect(() => parseRules(broken)).toThrow(/neutral part/);
+  });
+
+  it('rejects a default body part that is not listed', () => {
+    const broken = {
+      ...rules,
+      combat: {
+        ...rules.combat,
+        body_parts: { ...rules.combat.body_parts, default_id: 'tail' },
+      },
+    };
+    expect(() => parseRules(broken)).toThrow(/not a listed part/);
+  });
+
+  it('rejects two body parts sharing a region', () => {
+    const parts = rules.combat.body_parts.parts;
+    const first = parts[0];
+    const second = parts[1];
+    if (first === undefined || second === undefined) {
+      throw new Error('contract is missing body parts');
+    }
+    const broken = {
+      ...rules,
+      combat: {
+        ...rules.combat,
+        body_parts: {
+          ...rules.combat.body_parts,
+          parts: [first, { ...second, region: first.region }],
+        },
+      },
+    };
+    expect(() => parseRules(broken)).toThrow(/regions must be unique/);
+  });
+
+  it('finds a body part by id and by region, and refuses an unknown one', () => {
+    const part = rules.combat.body_parts.parts[0];
+    if (part === undefined) {
+      throw new Error('contract is missing body parts');
+    }
+    expect(findBodyPart(rules, part.id)).toEqual(part);
+    expect(findBodyPartByRegion(rules, part.region)).toEqual(part);
+    expect(findBodyPartByRegion(rules, 'tail')).toBeUndefined();
+    expect(() => findBodyPart(rules, 'tail')).toThrow(/unknown part tail/);
   });
 
   it('rejects a gate naming an unknown baron', () => {
@@ -735,6 +807,57 @@ describe('hero actions', () => {
 
     const capped = performHeroAction(withHero(fight(), 'hero_0', { energy: 95 }), 'hero_0', 'basic');
     expect(capped.state.heroes[0]?.energy).toBe(rules.game.energy_max);
+  });
+
+  it('prices an unaimed attack exactly as the neutral default part', () => {
+    const unaimed = performHeroAction(fight(), 'hero_0', 'basic');
+    const aimedAtDefault = performHeroAction(
+      fight(),
+      'hero_0',
+      'basic',
+      rules.combat.body_parts.default_id,
+    );
+
+    expect(aimedAtDefault.state.villain.hp).toBe(unaimed.state.villain.hp);
+    expect(aimedAtDefault.state.villain.armor_pips).toBe(unaimed.state.villain.armor_pips);
+  });
+
+  it('scales damage by the aimed part and names it on the event', () => {
+    const head = findBodyPartByRegion(rules, 'head');
+    const leg = findBodyPartByRegion(rules, 'leg');
+    if (head === undefined || leg === undefined) {
+      throw new Error('contract is missing the aimed parts');
+    }
+    expect(head.damage_pct).toBeGreaterThan(100);
+    expect(leg.damage_pct).toBeLessThan(100);
+
+    const plain = performHeroAction(fight(), 'hero_0', 'basic');
+    const high = performHeroAction(fight(), 'hero_0', 'basic', head.id);
+    const low = performHeroAction(fight(), 'hero_0', 'basic', leg.id);
+
+    expect(eventsOfType(high.events, 'damage_dealt')[0]?.body_part).toBe(head.id);
+    expect(eventsOfType(low.events, 'damage_dealt')[0]?.body_part).toBe(leg.id);
+    expect(eventsOfType(high.events, 'damage_dealt')[0]?.amount ?? 0).toBeGreaterThan(
+      eventsOfType(plain.events, 'damage_dealt')[0]?.amount ?? 0,
+    );
+    expect(eventsOfType(low.events, 'damage_dealt')[0]?.amount ?? 0).toBeLessThan(
+      eventsOfType(plain.events, 'damage_dealt')[0]?.amount ?? 0,
+    );
+  });
+
+  it('adds the aimed part\u2019s extra break pips to the armor', () => {
+    const leg = findBodyPartByRegion(rules, 'leg');
+    if (leg === undefined || leg.extra_break_pips === 0) {
+      throw new Error('contract is missing a part that adds break pips');
+    }
+    const plain = performHeroAction(fight(), 'hero_0', 'basic');
+    const aimed = performHeroAction(fight(), 'hero_0', 'basic', leg.id);
+
+    expect(aimed.state.villain.armor_pips).toBe(plain.state.villain.armor_pips + leg.extra_break_pips);
+  });
+
+  it('rejects an aim at a part the contract does not list', () => {
+    expect(() => performHeroAction(fight(), 'hero_0', 'basic', 'tail')).toThrow(/unknown part tail/);
   });
 
   it('gates the ultimate on energy and the skill on cooldown', () => {
@@ -1290,6 +1413,66 @@ describe('replay', () => {
     expect(decodeReplay(encodeReplay(replay))).toEqual(replay);
   });
 
+  it('round-trips an aimed ability and keeps an unaimed one backward compatible', () => {
+    const setup = setupFromState(rules, fight(), FULL_PARTY);
+    const aimed: Replay = {
+      version: REPLAY_VERSION,
+      setup,
+      actions: [
+        { kind: 'ability', hero: 0, slot: 'basic', part: 'head' },
+        { kind: 'ability', hero: 1, slot: 'skill' },
+      ],
+    };
+    const text = encodeReplay(aimed);
+
+    expect(text.endsWith('|a00:head,a11')).toBe(true);
+    expect(decodeReplay(text)).toEqual(aimed);
+  });
+
+  it('rebuilds an aimed fight to the same state and events', () => {
+    let state = createFight(rules, ULTRON, FULL_PARTY, 'STANDARD', 31);
+    let replay = createReplay(setupFromState(rules, state, FULL_PARTY));
+    const events: FightEvent[] = [];
+    const parts = rules.combat.body_parts.parts;
+
+    for (let guard = 0; guard < 400 && state.status === 'ongoing'; guard += 1) {
+      const advanced = advanceToNextActor(state);
+      const part = parts[guard % parts.length];
+      if (part === undefined) {
+        throw new Error('contract is missing body parts');
+      }
+      const action: ReplayAction =
+        advanced.actorId === advanced.state.villain.id
+          ? { kind: 'villain' }
+          : {
+              kind: 'ability',
+              hero: heroIndexOf(advanced.state, advanced.actorId),
+              slot: 'basic',
+              part: part.id,
+            };
+      const result = applyAction(state, action);
+      state = result.state;
+      events.push(...result.events);
+      replay = appendAction(replay, action);
+    }
+
+    const rerun = runReplay(rules, decodeReplay(encodeReplay(replay)));
+    expect(rerun.state).toEqual(state);
+    expect(rerun.events).toEqual(events);
+    expect(rerun.events.some((event) => event.type === 'damage_dealt' && event.body_part !== undefined)).toBe(
+      true,
+    );
+  });
+
+  it('rejects an aim token with an unknown part only when the fight applies it', () => {
+    const text =
+      'swb-replay/1|1.0.0|ultron_prime|STANDARD|1|iron_man_mk85:0|a00:tail';
+    const decoded = decodeReplay(text);
+
+    expect(decoded.actions[0]).toEqual({ kind: 'ability', hero: 0, slot: 'basic', part: 'tail' });
+    expect(() => runReplay(rules, decoded)).toThrow(/unknown part tail/);
+  });
+
   it('changes the digest when the replay changes', () => {
     const recorded = recordFight(ULTRON, FULL_PARTY, 'STANDARD', 7);
     const changed = appendAction(recorded.replay, { kind: 'villain' });
@@ -1386,8 +1569,9 @@ describe('state machine', () => {
   it('walks the happy path', () => {
     let machine = createGameMachine(rules, BARON_IDS);
     machine = transition(machine, { type: 'START' });
-    machine = transition(machine, { type: 'PARTY_CONFIRMED' });
     machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'CARD_CONFIRMED' });
     machine = transition(machine, { type: 'INTRO_DONE' });
     expect(machine.state).toBe('FIGHT');
     machine = transition(machine, { type: 'FIGHT_ENDED' });
@@ -1397,8 +1581,9 @@ describe('state machine', () => {
     expect(machine.state).toBe('LEADERBOARD');
     expect(machine.history).toEqual([
       'TITLE',
-      'ROSTER',
       'BATTLEWORLD',
+      'HERO_SELECT',
+      'HERO_CARD',
       'BATTLE_INTRO',
       'FIGHT',
       'RESULT',
@@ -1423,25 +1608,29 @@ describe('state machine', () => {
     expect(machine.state).toBe('TITLE');
 
     machine = transition(machine, { type: 'START' });
-    machine = transition(machine, { type: 'PARTY_CONFIRMED' });
     machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'BACK' });
+    expect(machine.state).toBe('HERO_SELECT');
     machine = transition(machine, { type: 'BACK' });
     expect(machine.state).toBe('BATTLEWORLD');
 
     machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'CARD_CONFIRMED' });
     machine = transition(machine, { type: 'INTRO_DONE' });
     machine = transition(machine, { type: 'FIGHT_ABORTED' });
     expect(machine.state).toBe('BATTLEWORLD');
 
-    machine = transition(machine, { type: 'BACK' });
     machine = transition(machine, { type: 'BACK' });
     expect(machine.state).toBe('TITLE');
   });
 
   it('returns to the title from the leaderboard both ways', () => {
     let machine = transition(createGameMachine(rules), { type: 'START' });
-    machine = transition(machine, { type: 'PARTY_CONFIRMED' });
     machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'CARD_CONFIRMED' });
     machine = transition(machine, { type: 'INTRO_DONE' });
     machine = transition(machine, { type: 'FIGHT_ENDED' });
     machine = transition(machine, { type: 'SHOW_LEADERBOARD' });
@@ -1452,8 +1641,9 @@ describe('state machine', () => {
 
   it('leaves the replay with either exit', () => {
     let machine = transition(createGameMachine(rules), { type: 'START' });
-    machine = transition(machine, { type: 'PARTY_CONFIRMED' });
     machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'CARD_CONFIRMED' });
     machine = transition(machine, { type: 'INTRO_DONE' });
     machine = transition(machine, { type: 'FIGHT_ENDED' });
     machine = transition(machine, { type: 'WATCH_REPLAY' });
@@ -1463,10 +1653,7 @@ describe('state machine', () => {
   });
 
   it('blocks Doom until every baron has fallen', () => {
-    const locked = transition(
-      transition(createGameMachine(rules, BARON_IDS.slice(0, 3)), { type: 'START' }),
-      { type: 'PARTY_CONFIRMED' },
-    );
+    const locked = transition(createGameMachine(rules, BARON_IDS.slice(0, 3)), { type: 'START' });
 
     expect(() =>
       transition(locked, { type: 'BATTLE_SELECTED', villain_id: DOOM_ID }),
@@ -1478,15 +1665,12 @@ describe('state machine', () => {
 
     const unlocked = { ...locked, context: { ...locked.context, defeated_baron_ids: BARON_IDS } };
     const next = transition(unlocked, { type: 'BATTLE_SELECTED', villain_id: DOOM_ID });
-    expect(next.state).toBe('BATTLE_INTRO');
+    expect(next.state).toBe('HERO_SELECT');
     expect(next.context.selected_villain_id).toBe(DOOM_ID);
   });
 
   it('always allows a baron', () => {
-    const machine = transition(
-      transition(createGameMachine(rules, []), { type: 'START' }),
-      { type: 'PARTY_CONFIRMED' },
-    );
+    const machine = transition(createGameMachine(rules, []), { type: 'START' });
     for (const baronId of BARON_IDS) {
       expect(canSelectVillain(machine.context, baronId).ok).toBe(true);
     }
@@ -1494,6 +1678,47 @@ describe('state machine', () => {
       ok: false,
       reason: 'unknown villain nobody',
     });
+  });
+
+  it('takes exactly one hero into the domain', () => {
+    let machine = transition(createGameMachine(rules), { type: 'START' });
+    machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    expect(machine.context.selected_hero_id).toBeNull();
+
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    expect(machine.state).toBe('HERO_CARD');
+    expect(machine.context.selected_hero_id).toBe(IRON_MAN);
+
+    // Picking a second hero replaces the first rather than adding to a party.
+    machine = transition(machine, { type: 'BACK' });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: CAPTAIN });
+    expect(machine.context.selected_hero_id).toBe(CAPTAIN);
+    expect(machine.context.selected_hero_id).not.toBe(IRON_MAN);
+  });
+
+  it('refuses a hero the roster does not have', () => {
+    const machine = transition(
+      transition(createGameMachine(rules), { type: 'START' }),
+      { type: 'BATTLE_SELECTED', villain_id: ULTRON },
+    );
+    expect(() => transition(machine, { type: 'HERO_SELECTED', hero_id: 'spider_man' })).toThrow(
+      InvalidTransitionError,
+    );
+    expect(canSelectHero(machine.context, 'spider_man')).toEqual({
+      ok: false,
+      reason: 'unknown hero spider_man',
+    });
+    expect(canSelectHero(machine.context, IRON_MAN)).toEqual({ ok: true, state: 'HERO_CARD' });
+  });
+
+  it('forgets the hero when a new domain is chosen', () => {
+    let machine = transition(createGameMachine(rules), { type: 'START' });
+    machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: ULTRON });
+    machine = transition(machine, { type: 'HERO_SELECTED', hero_id: IRON_MAN });
+    machine = transition(machine, { type: 'BACK' });
+    machine = transition(machine, { type: 'BACK' });
+    machine = transition(machine, { type: 'BATTLE_SELECTED', villain_id: BARON_IDS[1] ?? ULTRON });
+    expect(machine.context.selected_hero_id).toBeNull();
   });
 
   it('records baron defeats and ignores everything else', () => {

@@ -418,6 +418,196 @@ describe('finishMatch', () => {
     expect(result).toEqual({ ok: false, error: 'HTTP 500', status: 500 });
   });
 });
+describe('progression', () => {
+  const profile = {
+    coins: 40,
+    heroes: [{ hero_id: 'iron_man_mk85', level: 1, points: 0, wins: 0, dodges: 0, guards: 0, casts: 0 }],
+    task_progress: {},
+    tasks_claimed: [],
+  };
+
+  function onlineClient(fetchImpl: typeof fetch): ApiClient {
+    return clientWith(fetchImpl, memoryStore({ 'swb.profile.v1': JSON.stringify(ONLINE_PROFILE) }));
+  }
+
+  it('refuses without an online profile', async () => {
+    expect((await clientWith(vi.fn()).progression()).ok).toBe(false);
+  });
+
+  it('returns the revision-guarded document and its Baron clears', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(json({ revision: 4, profile, barons_defeated: ['ultron_prime'] })),
+    );
+
+    const result = await onlineClient(fetchImpl).progression();
+
+    expect(result.ok && result.value.revision).toBe(4);
+    expect(result.ok && result.value.progression.coins).toBe(40);
+    expect(result.ok && result.value.barons_defeated).toEqual(['ultron_prime']);
+  });
+
+  it('rejects a malformed document', async () => {
+    const fetchImpl = vi.fn(() => Promise.resolve(json({ revision: 4, profile: [] })));
+
+    const result = await onlineClient(fetchImpl).progression();
+
+    expect(!result.ok && result.error).toBe('Progression response was malformed');
+  });
+
+  it('quotes the revision when levelling up', async () => {
+    const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      void input;
+      void init;
+      return Promise.resolve(
+        json({ revision: 5, profile: { ...profile, coins: 0 }, barons_defeated: [] }),
+      );
+    });
+    const client = onlineClient(fetchImpl);
+
+    const result = await client.levelUp('iron_man_mk85', 4);
+
+    expect(result.ok && result.value.revision).toBe(5);
+    expect(fetchImpl.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ hero_id: 'iron_man_mk85', revision: 4 }),
+    );
+  });
+
+  it('reports a stale write as a conflict', async () => {
+    const fetchImpl = vi.fn(() => Promise.resolve(new Response('', { status: 409 })));
+
+    const result = await onlineClient(fetchImpl).levelUp('iron_man_mk85', 1);
+
+    expect(result).toEqual({ ok: false, error: 'HTTP 409', status: 409 });
+  });
+});
+
+describe('real-time match lifecycle', () => {
+  const request = {
+    session_token: 'session',
+    replay: 'swb-rt/2|contract|ultron_prime|STANDARD|7|iron_man_mk85:0|10|',
+    engine_version: '1.0.0',
+    claimed_score: 10,
+    claimed_rank: 'S',
+    claimed_turns: 3,
+    claimed_duration_ms: 100,
+  };
+
+  function onlineClient(fetchImpl: typeof fetch): ApiClient {
+    return clientWith(fetchImpl, memoryStore({ 'swb.profile.v1': JSON.stringify(ONLINE_PROFILE) }));
+  }
+
+  it('refuses to open a verified match for an offline profile', async () => {
+    const result = await clientWith(vi.fn()).startRtMatch({
+      villain_id: 'ultron_prime',
+      difficulty_id: 'STANDARD',
+      heroes: [{ hero_id: 'iron_man_mk85', tier: 0 }],
+    });
+
+    expect(result.ok).toBe(false);
+  });
+
+  it('returns the server-selected seed and signed token', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        json({
+          match_id: 'rt1',
+          seed: 123456,
+          rules_version: '1.0.0',
+          session_token: 'signed',
+          expires_at: '2030-01-01T00:00:00Z',
+        }),
+      ),
+    );
+
+    const result = await onlineClient(fetchImpl).startRtMatch({
+      villain_id: 'ultron_prime',
+      difficulty_id: 'STANDARD',
+      heroes: [{ hero_id: 'iron_man_mk85', tier: 0 }],
+    });
+
+    expect(result.ok && result.value.seed).toBe(123456);
+    expect(result.ok && result.value.session_token).toBe('signed');
+  });
+
+  it('returns the server profile and reward from a verified finish', async () => {
+    const progression = {
+      coins: 1690,
+      heroes: [],
+      task_progress: {},
+      tasks_claimed: [],
+    };
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        json({
+          match_id: 'rt1',
+          verification_status: 'verified',
+          score: 900,
+          rank: 'S',
+          turns_taken: 12,
+          flag_reasons: [],
+          progression,
+          progression_revision: 3,
+          reward: { coins: 1690, points: 150, completed_tasks: ['first_blood'] },
+          barons_defeated: ['ultron_prime'],
+        }),
+      ),
+    );
+
+    const result = await onlineClient(fetchImpl).finishRtMatch('rt1', request);
+
+    expect(result.ok && result.value.progression?.coins).toBe(1690);
+    expect(result.ok && result.value.reward?.completed_tasks).toEqual(['first_blood']);
+    expect(result.ok && result.value.barons_defeated).toEqual(['ultron_prime']);
+  });
+
+  it('keeps a flagged finish uncredited', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        json({
+          match_id: 'rt1',
+          verification_status: 'flagged',
+          score: 900,
+          rank: 'S',
+          turns_taken: 12,
+          flag_reasons: ['score_mismatch'],
+          progression: null,
+          progression_revision: null,
+          reward: null,
+          barons_defeated: [],
+        }),
+      ),
+    );
+
+    const result = await onlineClient(fetchImpl).finishRtMatch('rt1', request);
+
+    expect(result.ok && result.value.verification_status).toBe('flagged');
+    expect(result.ok && result.value.progression).toBeNull();
+    expect(result.ok && result.value.reward).toBeNull();
+  });
+
+  it('rejects a finish response with a malformed reward', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        json({
+          match_id: 'rt1',
+          verification_status: 'verified',
+          score: 900,
+          rank: 'S',
+          turns_taken: 12,
+          flag_reasons: [],
+          progression: {},
+          progression_revision: 1,
+          reward: { coins: 'many', points: 1, completed_tasks: [] },
+        }),
+      ),
+    );
+
+    const result = await onlineClient(fetchImpl).finishRtMatch('rt1', request);
+
+    expect(!result.ok && result.error).toBe('Finish response was malformed');
+  });
+});
+
 
 describe('leaderboard', () => {
   it('caches a server page and returns it as fresh', async () => {

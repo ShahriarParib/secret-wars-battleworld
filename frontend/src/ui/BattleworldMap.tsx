@@ -1,11 +1,10 @@
 /**
  * Battleworld map: the campaign's nodes.
  *
- * Every hero trial the contract ships is playable. The Ultron-Prime domain is the fight
- * this slice ships; the other Barons and the Doomstadt dome show as locked panels, so the
- * shape of the campaign is visible without pretending they are playable. The Doomstadt
- * lock reads its message from the contract and the gate is evaluated by the engine's own
- * `isDoomstadtUnlocked`, so the map can never disagree with what a fight will allow.
+ * Every hero trial the contract ships is playable, and so is every Baron domain. The
+ * Doomstadt dome is the one gated node: it opens only when the engine's own
+ * `isDoomstadtUnlocked` says every Baron has fallen, so the map can never disagree with
+ * what a fight will allow.
  */
 
 import type { GameRules } from '../engine/rules';
@@ -38,8 +37,6 @@ export function BattleworldMap({
   const doom = rules.villains.find((villain) => !villain.baron);
   const unlocked = isDoomstadtUnlocked(rules, defeatedBaronIds);
   const missing = missingBarons(rules, defeatedBaronIds);
-  // Only the Ultron-Prime domain ships a fight in this slice.
-  const playableBaronId = barons.find((baron) => baron.id === 'ultron_prime')?.id;
 
   return (
     <section className={styles.screen} aria-labelledby="map-heading">
@@ -49,8 +46,8 @@ export function BattleworldMap({
           The domains await
         </h1>
         <p className={styles.lede}>
-          Clear a trial to earn your stripes, then take the fight to Ultron-Prime. The dome opens
-          when every Baron has fallen.
+          Clear a trial to earn your stripes, then take the fight to the Barons. The dome opens
+          when every one of them has fallen.
         </p>
       </header>
 
@@ -94,19 +91,15 @@ export function BattleworldMap({
         ))}
 
         {barons.map((baron) => {
-          const playable = baron.id === playableBaronId;
           const defeated = defeatedBaronIds.includes(baron.id);
           return (
-            <article
-              key={baron.id}
-              className={`comic-panel ${styles.node} ${playable ? '' : styles.locked}`}
-            >
+            <article key={baron.id} className={`comic-panel ${styles.node}`}>
               <p className="comic-caption">{defeated ? 'Cleared' : 'Domain'}</p>
               <h2 className={styles.nodeTitle}>{baron.name}</h2>
               <p className={styles.nodeBody}>
-                {playable
-                  ? 'A Baron of Battleworld. Break the armor, stagger it, finish it.'
-                  : 'Sealed in this slice. The domain opens in a later build.'}
+                {defeated
+                  ? 'This domain is cleared. Run it again for a better score.'
+                  : 'A Baron of Battleworld. Break the armor, stagger it, finish it.'}
               </p>
               <dl className={styles.stats}>
                 <div>
@@ -125,12 +118,11 @@ export function BattleworldMap({
               <button
                 type="button"
                 className="comic-button comic-button--danger"
-                disabled={!playable}
                 onClick={() => {
                   onDomain(baron.id);
                 }}
               >
-                {playable ? 'Assault' : 'Locked'}
+                {defeated ? 'Run again' : 'Assault'}
               </button>
             </article>
           );
@@ -157,8 +149,15 @@ export function BattleworldMap({
                 <dd>{missing.length}</dd>
               </div>
             </dl>
-            <button type="button" className="comic-button comic-button--ghost" disabled>
-              {unlocked ? 'Coming in the next slice' : 'Sealed'}
+            <button
+              type="button"
+              className="comic-button comic-button--danger"
+              disabled={!unlocked}
+              onClick={() => {
+                onDomain(doom.id);
+              }}
+            >
+              {unlocked ? 'Storm Doomstadt' : 'Sealed'}
             </button>
           </article>
         )}
