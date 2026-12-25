@@ -18,7 +18,7 @@ dependencies = [
     "redis==8.2.1",
     "prometheus-client==0.27.0",
     "python-json-logger==4.2.0",
-    "jsonschema==4.23.0",
+    "jsonschema==4.26.0",
 ]
 
 [project.optional-dependencies]
@@ -121,5 +121,5 @@ exclude_lines = [
 
 [dependency-groups]
 dev = [
-    "aiosqlite==0.21.0",
+    "aiosqlite==0.22.1",
 ]
