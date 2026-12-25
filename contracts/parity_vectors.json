@@ -91,7 +91,8 @@
         "crit": false,
         "target_broken": false,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 57
     },
@@ -105,7 +106,8 @@
         "crit": true,
         "target_broken": false,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 259
     },
@@ -119,7 +121,8 @@
         "crit": false,
         "target_broken": true,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 351
     },
@@ -133,7 +136,8 @@
         "crit": true,
         "target_broken": true,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 526
     },
@@ -147,7 +151,8 @@
         "crit": false,
         "target_broken": false,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 1
     },
@@ -161,9 +166,40 @@
         "crit": false,
         "target_broken": false,
         "crit_mult_pct": 150,
-        "break_mult_pct": 125
+        "break_mult_pct": 125,
+        "body_part_pct": 100
       },
       "expected": 280
+    },
+    {
+      "id": "damage_aimed_head",
+      "op": "calcDamage",
+      "input": {
+        "atk": 150,
+        "power_pct": 220,
+        "def": 110,
+        "crit": false,
+        "target_broken": false,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125,
+        "body_part_pct": 150
+      },
+      "expected": 235
+    },
+    {
+      "id": "damage_aimed_leg_crit_broken",
+      "op": "calcDamage",
+      "input": {
+        "atk": 185,
+        "power_pct": 380,
+        "def": 150,
+        "crit": true,
+        "target_broken": true,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125,
+        "body_part_pct": 70
+      },
+      "expected": 368
     },
     {
       "id": "incoming_no_shield",

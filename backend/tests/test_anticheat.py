@@ -273,16 +273,40 @@ def test_the_floor_rises_with_the_number_of_presented_turns() -> None:
     assert two > one
 
 
-def test_a_villain_turn_cannot_be_presented_faster_than_its_telegraph_and_strike() -> None:
+def test_a_villain_turn_cannot_be_presented_faster_than_its_telegraph() -> None:
+    """Live combat resolves a strike the moment its lane warning ends.
+
+    The old floor charged the turn-based telegraph, parry window and strike animation,
+    which is not what a live stage spends: the strike resolves when the warning does. The
+    bound is therefore the live telegraph alone, so a genuine run is not flagged for
+    playing at the pace the stage actually runs at.
+    """
     contract = rules()
-    parry = contract["timing"]["parry"]
-    stage = contract["timing"]["stage"]
+    telegraph = contract["timing"]["live"]["telegraph_ms"]
     villain_turn = {"kind": "villain"}
 
     one = anti_cheat.presentation_floor_ms(contract, (villain_turn,))
     two = anti_cheat.presentation_floor_ms(contract, (villain_turn, villain_turn))
 
-    assert two - one >= (parry["telegraph_ms"] + parry["window_ms"] + stage["villain_strike_ms"])
+    assert two - one >= telegraph
+
+
+def test_defence_actions_are_free_in_the_presentation_floor() -> None:
+    """Lane changes, guards and hot-swaps are interrupts: they must cost nothing.
+
+    A floor that charged them would be guessing at how long a player takes to dodge, and
+    a guessed floor is what flags genuine runs.
+    """
+    contract = rules()
+    hero_turn = {"kind": "ability", "hero": 0, "slot": "basic"}
+    lane = {"kind": "lane", "hero": 0, "lane": 1}
+    guard = {"kind": "guard", "hero": 0}
+    swap = {"kind": "swap", "hero": 0}
+
+    plain = anti_cheat.presentation_floor_ms(contract, (hero_turn,))
+    defended = anti_cheat.presentation_floor_ms(contract, (lane, guard, swap, hero_turn))
+
+    assert defended == plain
 
 
 # --- Tokens -----------------------------------------------------------------

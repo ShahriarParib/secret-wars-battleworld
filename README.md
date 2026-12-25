@@ -13,10 +13,10 @@ God Emperor Doom.
 
 ## Status
 
-Slice 02 — contracts, deterministic rules math, persistence core, and the first
-API endpoints. There is **no playable UI yet**: the gameplay engine and screens
-land in later slices, and `main` stays unchanged until a playable UI milestone
-has passed screenshot verification.
+The playable real-time slice is implemented: title and callsign, Battleworld,
+one-hero selection, the hero card, a server-seeded real-time fight, replay
+playback, verified results, persistent progression, and cross-device recovery.
+Every result is re-run by the server before it is ranked or rewarded.
 
 ## Roster
 
@@ -30,7 +30,7 @@ Emperor Doom (3 phases). Doomstadt stays sealed until all four Barons fall.
 ```
 .
 ├── puku.md                      mandatory agent rules — read first
-├── contracts/                   game_rules.v1.json + schema + parity_vectors.json
+├── contracts/                   rules + schema + turn-based and real-time parity vectors
 ├── frontend/                    Vite 6 + React 19 + TypeScript 5 strict
 │   ├── src/api/                 typed fetch wrappers
 │   ├── src/components/          components + CSS Modules
@@ -39,10 +39,10 @@ Emperor Doom (3 phases). Doomstadt stays sealed until all four Barons fall.
 │   └── Dockerfile               node:22-alpine build -> nginx-unprivileged runtime
 ├── backend/                     Python 3.12 + FastAPI + SQLAlchemy 2.0 async
 │   ├── app/                     config, db, models, repositories, cache, observability, api/v1
-│   ├── migrations/              Alembic environment + 0001_initial_schema
+│   ├── migrations/              Alembic environment + revisions through 0003_player_profile
 │   ├── tests/                   pytest suite (SQLite, no containers required)
 │   └── Dockerfile               uv builder -> python:3.12-slim, UID 10001
-├── scripts/                     contract_check.py, gen_parity_vectors.py
+├── scripts/                     contract and parity generators
 ├── monitoring/prometheus.yml    scrape config for the optional profile
 ├── .githooks/                   pre-push + commit-msg
 ├── .github/                     CI, release, Dependabot, PR template
@@ -108,7 +108,7 @@ The Vite dev server proxies `/api` to `http://localhost:8000`.
 | `make typecheck` | `tsc --build` strict, `mypy --strict` |
 | `make test` | Vitest and pytest, both with 80% coverage floors |
 | `make contract-check` | Contract validates against its schema and invariants |
-| `make parity` | Parity vectors regenerate byte-identically from the reference math |
+| `make parity` | Turn-based and real-time parity vectors regenerate byte-identically |
 | `make build` | Vite production bundle, backend byte-compile |
 | `make docker-build` | Both images build |
 

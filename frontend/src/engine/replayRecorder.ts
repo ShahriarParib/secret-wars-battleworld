@@ -19,7 +19,10 @@ import {
   advanceToNextActor,
   completePhaseTransition,
   createFight,
+  performGuard,
+  performHotSwap,
   performHeroAction,
+  performLaneChange,
   performTeamUp,
   performVillainAction,
 } from './combatEngine';
@@ -61,8 +64,17 @@ export interface ReplaySetup {
 
 /** One recorded decision. Hero indices refer to positions in `ReplaySetup.heroes`. */
 export type ReplayAction =
-  | { readonly kind: 'ability'; readonly hero: number; readonly slot: AbilitySlot }
+  | {
+      readonly kind: 'ability';
+      readonly hero: number;
+      readonly slot: AbilitySlot;
+      /** The villain body part aimed at, or absent for an unaimed strike. */
+      readonly part?: string;
+    }
   | { readonly kind: 'team_up'; readonly hero: number; readonly synergy_id: string }
+  | { readonly kind: 'lane'; readonly hero: number; readonly lane: number }
+  | { readonly kind: 'guard'; readonly hero: number }
+  | { readonly kind: 'swap'; readonly hero: number }
   | { readonly kind: 'villain' }
   | { readonly kind: 'phase_complete' };
 
@@ -122,13 +134,22 @@ export function applyAction(state: FightState, action: ReplayAction): FightResul
     case 'team_up':
       return performTeamUp(state, action.synergy_id, heroIdAt(state, action.hero));
 
+    case 'lane':
+      return performLaneChange(state, heroIdAt(state, action.hero), action.lane);
+
+    case 'guard':
+      return performGuard(state, heroIdAt(state, action.hero));
+
+    case 'swap':
+      return performHotSwap(state, heroIdAt(state, action.hero));
+
     case 'ability': {
       const advanced = advanceToNextActor(state);
       const heroId = heroIdAt(advanced.state, action.hero);
       if (advanced.actorId !== heroId) {
         throw new ReplayError(`turn queue picked ${advanced.actorId}, replay expected ${heroId}`);
       }
-      return performHeroAction(advanced.state, heroId, action.slot);
+      return performHeroAction(advanced.state, heroId, action.slot, action.part);
     }
 
     case 'villain': {
@@ -192,9 +213,18 @@ const SLOT_INDEX: Readonly<Record<AbilitySlot, number>> = { basic: 0, skill: 1, 
 function encodeAction(action: ReplayAction): string {
   switch (action.kind) {
     case 'ability':
-      return `a${action.hero}${SLOT_INDEX[action.slot]}`;
+      // The part is a suffix, so a token without one is exactly the pre-aiming shape.
+      return action.part === undefined
+        ? `a${action.hero}${SLOT_INDEX[action.slot]}`
+        : `a${action.hero}${SLOT_INDEX[action.slot]}:${action.part}`;
     case 'team_up':
       return `t${action.hero}:${action.synergy_id}`;
+    case 'lane':
+      return `l${action.hero}:${action.lane}`;
+    case 'guard':
+      return `g${action.hero}`;
+    case 'swap':
+      return `s${action.hero}`;
     case 'villain':
       return 'v';
     case 'phase_complete':
@@ -210,18 +240,35 @@ function decodeAction(token: string): ReplayAction {
     return { kind: 'phase_complete' };
   }
 
-  const ability = /^a(\d+)([012])$/.exec(token);
+  const ability = /^a(\d+)([012])(?::([a-z][a-z0-9_]*))?$/.exec(token);
   if (ability !== null) {
     const slot = ABILITY_SLOTS[Number(ability[2])];
     if (slot === undefined) {
       throw new ReplayError(`bad ability token ${token}`);
     }
-    return { kind: 'ability', hero: Number(ability[1]), slot };
+    return ability[3] === undefined
+      ? { kind: 'ability', hero: Number(ability[1]), slot }
+      : { kind: 'ability', hero: Number(ability[1]), slot, part: ability[3] };
   }
 
   const teamUp = /^t(\d+):([a-z0-9_]+)$/.exec(token);
   if (teamUp !== null) {
     return { kind: 'team_up', hero: Number(teamUp[1]), synergy_id: teamUp[2] ?? '' };
+  }
+
+  const lane = /^l(\d+):(\d+)$/.exec(token);
+  if (lane !== null) {
+    return { kind: 'lane', hero: Number(lane[1]), lane: Number(lane[2]) };
+  }
+
+  const guard = /^g(\d+)$/.exec(token);
+  if (guard !== null) {
+    return { kind: 'guard', hero: Number(guard[1]) };
+  }
+
+  const swap = /^s(\d+)$/.exec(token);
+  if (swap !== null) {
+    return { kind: 'swap', hero: Number(swap[1]) };
   }
 
   throw new ReplayError(`bad action token ${token}`);

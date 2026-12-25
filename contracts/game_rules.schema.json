@@ -19,7 +19,8 @@
     "relics",
     "gates",
     "difficulty",
-    "scoring"
+    "scoring",
+    "progression"
   ],
   "$defs": {
     "positiveInt": { "type": "integer", "minimum": 1 },
@@ -178,7 +179,10 @@
         "par_turns": { "$ref": "#/$defs/positiveInt" },
         "min_clear_ms": { "$ref": "#/$defs/positiveInt" },
         "rank_cutoffs": { "$ref": "#/$defs/rankCutoffs" },
-        "arc": { "$ref": "#/$defs/arcCalibration" }
+        "arc": { "$ref": "#/$defs/arcCalibration" },
+        "ricochet": { "$ref": "#/$defs/vibraniumRicochet" },
+        "forge": { "$ref": "#/$defs/bifrostForgeSurge" },
+        "sigil": { "$ref": "#/$defs/sanctumSigilTrace" }
       }
     },
     "arcCalibration": {
@@ -227,10 +231,128 @@
         "streak_bonus_points": { "$ref": "#/$defs/nonNegativeInt" }
       }
     },
+    "vibraniumRicochet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "duration_ms",
+        "rearm_ms",
+        "base_sweep_ms",
+        "sweep_gain_ms",
+        "min_sweep_ms",
+        "sweet_spot_pct",
+        "perfect_fraction_pct",
+        "combo_streak",
+        "combo_mult_pct",
+        "combo_penalty_points",
+        "points_per_perfect",
+        "points_per_good",
+        "streak_bonus_points"
+      ],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "duration_ms": { "$ref": "#/$defs/positiveInt" },
+        "rearm_ms": { "$ref": "#/$defs/positiveInt" },
+        "base_sweep_ms": { "$ref": "#/$defs/positiveInt" },
+        "sweep_gain_ms": { "$ref": "#/$defs/nonNegativeInt" },
+        "min_sweep_ms": { "$ref": "#/$defs/positiveInt" },
+        "sweet_spot_pct": { "$ref": "#/$defs/percent" },
+        "perfect_fraction_pct": { "$ref": "#/$defs/percent" },
+        "combo_streak": { "$ref": "#/$defs/positiveInt" },
+        "combo_mult_pct": { "$ref": "#/$defs/positiveInt" },
+        "combo_penalty_points": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_perfect": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_good": { "$ref": "#/$defs/nonNegativeInt" },
+        "streak_bonus_points": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "bifrostForgeSurge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "duration_ms",
+        "rearm_ms",
+        "base_cycle_ms",
+        "cycle_gain_ms",
+        "min_cycle_ms",
+        "peak_band_pct",
+        "perfect_fraction_pct",
+        "charge_pct_per_hit",
+        "instability_pct_per_miss",
+        "instability_max_pct",
+        "instability_cool_per_hit_pct",
+        "stall_ms",
+        "surge_target_pct",
+        "surge_bonus_points",
+        "points_per_perfect",
+        "points_per_good",
+        "streak_bonus_points"
+      ],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "duration_ms": { "$ref": "#/$defs/positiveInt" },
+        "rearm_ms": { "$ref": "#/$defs/positiveInt" },
+        "base_cycle_ms": { "$ref": "#/$defs/positiveInt" },
+        "cycle_gain_ms": { "$ref": "#/$defs/nonNegativeInt" },
+        "min_cycle_ms": { "$ref": "#/$defs/positiveInt" },
+        "peak_band_pct": { "$ref": "#/$defs/percent" },
+        "perfect_fraction_pct": { "$ref": "#/$defs/percent" },
+        "charge_pct_per_hit": { "$ref": "#/$defs/percent" },
+        "instability_pct_per_miss": { "$ref": "#/$defs/percent" },
+        "instability_max_pct": { "$ref": "#/$defs/positiveInt" },
+        "instability_cool_per_hit_pct": { "$ref": "#/$defs/percent" },
+        "stall_ms": { "$ref": "#/$defs/positiveInt" },
+        "surge_target_pct": { "$ref": "#/$defs/positiveInt" },
+        "surge_bonus_points": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_perfect": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_good": { "$ref": "#/$defs/nonNegativeInt" },
+        "streak_bonus_points": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
+    "sanctumSigilTrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "duration_ms",
+        "nodes",
+        "rearm_ms",
+        "base_spin_deg_per_s",
+        "spin_gain_deg_per_s",
+        "max_spin_deg_per_s",
+        "sweet_spot_deg",
+        "perfect_fraction_pct",
+        "wrong_seal_pct",
+        "trace_target_pct",
+        "completion_bonus_points",
+        "points_per_perfect",
+        "points_per_good",
+        "streak_bonus_points"
+      ],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "duration_ms": { "$ref": "#/$defs/positiveInt" },
+        "nodes": { "$ref": "#/$defs/positiveInt" },
+        "rearm_ms": { "$ref": "#/$defs/positiveInt" },
+        "base_spin_deg_per_s": { "$ref": "#/$defs/positiveInt" },
+        "spin_gain_deg_per_s": { "$ref": "#/$defs/nonNegativeInt" },
+        "max_spin_deg_per_s": { "$ref": "#/$defs/positiveInt" },
+        "sweet_spot_deg": { "$ref": "#/$defs/positiveInt" },
+        "perfect_fraction_pct": { "$ref": "#/$defs/percent" },
+        "wrong_seal_pct": { "$ref": "#/$defs/percent" },
+        "trace_target_pct": { "$ref": "#/$defs/positiveInt" },
+        "completion_bonus_points": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_perfect": { "$ref": "#/$defs/nonNegativeInt" },
+        "points_per_good": { "$ref": "#/$defs/nonNegativeInt" },
+        "streak_bonus_points": { "$ref": "#/$defs/nonNegativeInt" }
+      }
+    },
     "timing": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["note", "combat_ring", "parry", "feedback", "stage"],
+      "required": ["note", "combat_ring", "parry", "feedback", "stage", "live"],
       "properties": {
         "note": { "type": "string", "minLength": 1 },
         "combat_ring": {
@@ -281,6 +403,26 @@
             "hero_strike_ms": { "$ref": "#/$defs/positiveInt" },
             "villain_strike_ms": { "$ref": "#/$defs/positiveInt" },
             "turn_gap_ms": { "$ref": "#/$defs/nonNegativeInt" }
+          }
+        },
+        "live": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "note",
+            "telegraph_ms",
+            "auto_basic_ms",
+            "hero_ready_gap_ms",
+            "dash_ms",
+            "iframe_ms"
+          ],
+          "properties": {
+            "note": { "type": "string", "minLength": 1 },
+            "telegraph_ms": { "$ref": "#/$defs/positiveInt" },
+            "auto_basic_ms": { "$ref": "#/$defs/positiveInt" },
+            "hero_ready_gap_ms": { "$ref": "#/$defs/nonNegativeInt" },
+            "dash_ms": { "$ref": "#/$defs/positiveInt" },
+            "iframe_ms": { "$ref": "#/$defs/positiveInt" }
           }
         }
       }
@@ -339,6 +481,20 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/villainMove" }
         }
+      }
+    },
+    "villainPattern": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "power_pct", "telegraph_ticks"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "type": "string", "enum": ["beam", "slam", "volley"] },
+        "power_pct": { "$ref": "#/$defs/positiveInt" },
+        "telegraph_ticks": { "$ref": "#/$defs/positiveInt" },
+        "half_width": { "$ref": "#/$defs/positiveInt" },
+        "radius": { "$ref": "#/$defs/positiveInt" },
+        "travel_ticks": { "$ref": "#/$defs/positiveInt" }
       }
     },
     "baron": {
@@ -421,6 +577,33 @@
           }
         }
       }
+    },
+    "progressionTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "hero_id",
+        "name",
+        "description",
+        "metric",
+        "goal",
+        "reward_coins",
+        "reward_points"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "hero_id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "metric": {
+          "type": "string",
+          "enum": ["wins", "dodges", "guards", "casts"]
+        },
+        "goal": { "$ref": "#/$defs/positiveInt" },
+        "reward_coins": { "$ref": "#/$defs/nonNegativeInt" },
+        "reward_points": { "$ref": "#/$defs/nonNegativeInt" }
+      }
     }
   },
   "properties": {
@@ -463,7 +646,11 @@
         "overload",
         "synergy",
         "team_up",
-        "beyonder_collapse"
+        "beyonder_collapse",
+        "defense",
+        "hot_swap",
+        "body_parts",
+        "realtime"
       ],
       "properties": {
         "turn_queue": {
@@ -563,6 +750,158 @@
             "move_id": { "$ref": "#/$defs/id" },
             "countdown_turns": { "$ref": "#/$defs/positiveInt" },
             "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "defense": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lanes",
+            "guard_mitigation_pct",
+            "beam_every_n_villain_turns",
+            "beam_reflect_pct",
+            "beam_reflect_cap",
+            "note"
+          ],
+          "properties": {
+            "lanes": { "$ref": "#/$defs/positiveInt" },
+            "guard_mitigation_pct": { "$ref": "#/$defs/percent" },
+            "beam_every_n_villain_turns": { "$ref": "#/$defs/positiveInt" },
+            "beam_reflect_pct": { "$ref": "#/$defs/percent" },
+            "beam_reflect_cap": { "$ref": "#/$defs/positiveInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "hot_swap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["charge_grant", "cooldown_turns", "note"],
+          "properties": {
+            "charge_grant": { "$ref": "#/$defs/positiveInt" },
+            "cooldown_turns": { "$ref": "#/$defs/nonNegativeInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "body_parts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default_id", "parts", "note"],
+          "properties": {
+            "default_id": { "$ref": "#/$defs/id" },
+            "parts": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "region", "damage_pct", "extra_break_pips"],
+                "properties": {
+                  "id": { "$ref": "#/$defs/id" },
+                  "name": { "type": "string", "minLength": 1 },
+                  "region": {
+                    "type": "string",
+                    "enum": ["head", "chest", "arm", "leg"]
+                  },
+                  "damage_pct": { "$ref": "#/$defs/positiveInt" },
+                  "extra_break_pips": { "$ref": "#/$defs/nonNegativeInt" }
+                }
+              }
+            },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "realtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "note",
+            "turn_ticks",
+            "turn_ticks_note",
+            "hero",
+            "villain",
+            "projectile",
+            "patterns",
+            "patterns_note"
+          ],
+          "properties": {
+            "note": { "type": "string", "minLength": 1 },
+            "turn_ticks": { "$ref": "#/$defs/positiveInt" },
+            "turn_ticks_note": { "type": "string", "minLength": 1 },
+            "hero": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arena_width",
+                "arena_height",
+                "start_x",
+                "start_y",
+                "radius",
+                "move_speed",
+                "dash_speed",
+                "dash_ticks",
+                "iframe_ticks",
+                "guard_mitigation_pct",
+                "guard_ticks",
+                "guard_cooldown_ticks",
+                "guard_reflect_pct",
+                "note"
+              ],
+              "properties": {
+                "arena_width": { "$ref": "#/$defs/positiveInt" },
+                "arena_height": { "$ref": "#/$defs/positiveInt" },
+                "start_x": { "$ref": "#/$defs/nonNegativeInt" },
+                "start_y": { "$ref": "#/$defs/nonNegativeInt" },
+                "radius": { "$ref": "#/$defs/positiveInt" },
+                "move_speed": { "$ref": "#/$defs/positiveInt" },
+                "dash_speed": { "$ref": "#/$defs/positiveInt" },
+                "dash_ticks": { "$ref": "#/$defs/positiveInt" },
+                "iframe_ticks": { "$ref": "#/$defs/positiveInt" },
+                "guard_mitigation_pct": { "$ref": "#/$defs/percent" },
+                "guard_ticks": { "$ref": "#/$defs/positiveInt" },
+                "guard_cooldown_ticks": { "$ref": "#/$defs/positiveInt" },
+                "guard_reflect_pct": { "$ref": "#/$defs/percent" },
+                "note": { "type": "string", "minLength": 1 }
+              }
+            },
+            "villain": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y",
+                "radius",
+                "attack_interval_ticks",
+                "stagger_ticks",
+                "overload_ticks",
+                "collapse_countdown_ticks",
+                "note"
+              ],
+              "properties": {
+                "x": { "$ref": "#/$defs/nonNegativeInt" },
+                "y": { "$ref": "#/$defs/nonNegativeInt" },
+                "radius": { "$ref": "#/$defs/positiveInt" },
+                "attack_interval_ticks": { "$ref": "#/$defs/positiveInt" },
+                "stagger_ticks": { "$ref": "#/$defs/positiveInt" },
+                "overload_ticks": { "$ref": "#/$defs/positiveInt" },
+                "collapse_countdown_ticks": { "$ref": "#/$defs/positiveInt" },
+                "note": { "type": "string", "minLength": 1 }
+              }
+            },
+            "projectile": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hero_travel_ticks", "note"],
+              "properties": {
+                "hero_travel_ticks": { "$ref": "#/$defs/positiveInt" },
+                "note": { "type": "string", "minLength": 1 }
+              }
+            },
+            "patterns": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/villainPattern" }
+            },
+            "patterns_note": { "type": "string", "minLength": 1 }
           }
         }
       }
@@ -677,6 +1016,57 @@
             "C": { "type": "integer", "const": 0 }
           }
         }
+      }
+    },
+    "progression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "max_level",
+        "starting_coins",
+        "level_up_cost",
+        "level_up_cost_note",
+        "rewards",
+        "tasks",
+        "tasks_note"
+      ],
+      "properties": {
+        "note": { "type": "string", "minLength": 1 },
+        "max_level": { "$ref": "#/$defs/positiveInt" },
+        "starting_coins": { "$ref": "#/$defs/nonNegativeInt" },
+        "level_up_cost": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/positiveInt" }
+        },
+        "level_up_cost_note": { "type": "string", "minLength": 1 },
+        "rewards": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "coins_per_win",
+            "coins_per_1000_score",
+            "points_per_win",
+            "points_per_dodge",
+            "points_per_guard",
+            "note"
+          ],
+          "properties": {
+            "coins_per_win": { "$ref": "#/$defs/nonNegativeInt" },
+            "coins_per_1000_score": { "$ref": "#/$defs/nonNegativeInt" },
+            "points_per_win": { "$ref": "#/$defs/nonNegativeInt" },
+            "points_per_dodge": { "$ref": "#/$defs/nonNegativeInt" },
+            "points_per_guard": { "$ref": "#/$defs/nonNegativeInt" },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/progressionTask" }
+        },
+        "tasks_note": { "type": "string", "minLength": 1 }
       }
     }
   }

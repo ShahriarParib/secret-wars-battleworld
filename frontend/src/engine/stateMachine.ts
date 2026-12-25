@@ -16,8 +16,9 @@ import { isDoomstadtUnlocked } from './rules';
 /** Every screen the game can be on. */
 export type GameStateId =
   | 'TITLE'
-  | 'ROSTER'
   | 'BATTLEWORLD'
+  | 'HERO_SELECT'
+  | 'HERO_CARD'
   | 'TRIAL'
   | 'BATTLE_INTRO'
   | 'FIGHT'
@@ -28,8 +29,9 @@ export type GameStateId =
 /** All states, in flow order. */
 export const GAME_STATES: readonly GameStateId[] = [
   'TITLE',
-  'ROSTER',
   'BATTLEWORLD',
+  'HERO_SELECT',
+  'HERO_CARD',
   'TRIAL',
   'BATTLE_INTRO',
   'FIGHT',
@@ -41,8 +43,9 @@ export const GAME_STATES: readonly GameStateId[] = [
 /** Every event the machine accepts. */
 export type GameEvent =
   | { readonly type: 'START' }
-  | { readonly type: 'PARTY_CONFIRMED' }
   | { readonly type: 'BATTLE_SELECTED'; readonly villain_id: string }
+  | { readonly type: 'HERO_SELECTED'; readonly hero_id: string }
+  | { readonly type: 'CARD_CONFIRMED' }
   | { readonly type: 'TRIAL_SELECTED'; readonly trial_id: string }
   | { readonly type: 'TRIAL_DONE' }
   | { readonly type: 'INTRO_DONE' }
@@ -64,6 +67,8 @@ export interface GameContext {
   readonly rules: GameRules;
   readonly defeated_baron_ids: readonly string[];
   readonly selected_villain_id: string | null;
+  /** The one hero the player took into the domain, or null outside a run. */
+  readonly selected_hero_id: string | null;
   /** The trial the player is inside, or null outside one. */
   readonly selected_trial_id: string | null;
 }
@@ -102,6 +107,7 @@ export function createGameMachine(
       rules,
       defeated_baron_ids: [...defeatedBaronIds],
       selected_villain_id: null,
+      selected_hero_id: null,
       selected_trial_id: null,
     },
     history: ['TITLE'],
@@ -126,12 +132,20 @@ export function canSelectVillain(
     return { ok: false, reason: `unknown villain ${villainId}` };
   }
   if (villainId !== doomId(context.rules)) {
-    return { ok: true, state: 'BATTLE_INTRO' };
+    return { ok: true, state: 'HERO_SELECT' };
   }
   if (isDoomstadtUnlocked(context.rules, context.defeated_baron_ids)) {
-    return { ok: true, state: 'BATTLE_INTRO' };
+    return { ok: true, state: 'HERO_SELECT' };
   }
   return { ok: false, reason: doomstadtLockMessage(context.rules) };
+}
+
+/** Whether `heroId` may be taken into the selected domain. */
+export function canSelectHero(context: GameContext, heroId: string): TransitionResult {
+  if (!context.rules.heroes.some((hero) => hero.id === heroId)) {
+    return { ok: false, reason: `unknown hero ${heroId}` };
+  }
+  return { ok: true, state: 'HERO_CARD' };
 }
 
 /** Record a defeated baron, so Doomstadt unlocks once all of them have fallen. */
@@ -158,17 +172,19 @@ function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefine
   const key = `${state}::${event.type}`;
   switch (key) {
     case 'TITLE::START':
-      return 'ROSTER';
-    case 'ROSTER::PARTY_CONFIRMED':
       return 'BATTLEWORLD';
-    case 'ROSTER::BACK':
-      return 'TITLE';
     case 'TITLE::SHOW_LEADERBOARD':
       return 'LEADERBOARD';
     case 'BATTLEWORLD::BACK':
-      return 'ROSTER';
+      return 'TITLE';
     case 'BATTLEWORLD::SHOW_LEADERBOARD':
       return 'LEADERBOARD';
+    case 'HERO_SELECT::BACK':
+      return 'BATTLEWORLD';
+    case 'HERO_CARD::BACK':
+      return 'HERO_SELECT';
+    case 'HERO_CARD::CARD_CONFIRMED':
+      return 'BATTLE_INTRO';
     case 'BATTLEWORLD::TRIAL_SELECTED':
       return 'TRIAL';
     case 'TRIAL::TRIAL_DONE':
@@ -219,9 +235,25 @@ export function transition(machine: GameMachine, event: GameEvent): GameMachine 
       throw new InvalidTransitionError(machine.state, event.type, allowed.reason);
     }
     return {
-      state: 'BATTLE_INTRO',
-      context: { ...machine.context, selected_villain_id: event.villain_id },
-      history: [...machine.history, 'BATTLE_INTRO'],
+      state: 'HERO_SELECT',
+      context: {
+        ...machine.context,
+        selected_villain_id: event.villain_id,
+        selected_hero_id: null,
+      },
+      history: [...machine.history, 'HERO_SELECT'],
+    };
+  }
+
+  if (machine.state === 'HERO_SELECT' && event.type === 'HERO_SELECTED') {
+    const allowed = canSelectHero(machine.context, event.hero_id);
+    if (!allowed.ok) {
+      throw new InvalidTransitionError(machine.state, event.type, allowed.reason);
+    }
+    return {
+      state: 'HERO_CARD',
+      context: { ...machine.context, selected_hero_id: event.hero_id },
+      history: [...machine.history, 'HERO_CARD'],
     };
   }
 
@@ -282,14 +314,21 @@ export function isReachable(from: GameStateId, target: GameStateId): boolean {
       queue.push(next);
     }
 
-    // BATTLE_SELECTED is gated on the Doomstadt check, so it has no plain edge. For
-    // reachability it is enough that some baron is always selectable.
-    if (current === 'BATTLEWORLD' && !seen.has('BATTLE_INTRO')) {
-      if (target === 'BATTLE_INTRO') {
+    // BATTLE_SELECTED and HERO_SELECTED are gated, so they have no plain edge. For
+    // reachability it is enough that some baron and some hero are always selectable.
+    if (current === 'BATTLEWORLD' && !seen.has('HERO_SELECT')) {
+      if (target === 'HERO_SELECT') {
         return true;
       }
-      seen.add('BATTLE_INTRO');
-      queue.push('BATTLE_INTRO');
+      seen.add('HERO_SELECT');
+      queue.push('HERO_SELECT');
+    }
+    if (current === 'HERO_SELECT' && !seen.has('HERO_CARD')) {
+      if (target === 'HERO_CARD') {
+        return true;
+      }
+      seen.add('HERO_CARD');
+      queue.push('HERO_CARD');
     }
   }
   return false;
@@ -298,7 +337,7 @@ export function isReachable(from: GameStateId, target: GameStateId): boolean {
 /** Every event type, with the least context a reachability check needs. */
 const ALL_EVENTS: readonly GameEvent[] = [
   { type: 'START' },
-  { type: 'PARTY_CONFIRMED' },
+  { type: 'CARD_CONFIRMED' },
   { type: 'TRIAL_SELECTED', trial_id: '' },
   { type: 'TRIAL_DONE' },
   { type: 'INTRO_DONE' },

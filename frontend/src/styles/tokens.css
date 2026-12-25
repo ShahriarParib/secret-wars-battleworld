@@ -31,6 +31,32 @@
   --perfect-gold: #ffd24a;
   --good-green: #4ade80;
   --miss-red: #f87171;
+  /* Hero accents beyond the Iron Man / Ultron pair: Cap's blues and shield steel,
+     Thor's armour steel and cape, and Strange's cloak and eldritch gold. */
+  --cap-blue: #2a5bd7;
+  --cap-blue-dark: #16337f;
+  --shield-silver: #c9d3e6;
+  --thor-steel: #7e93bd;
+  --thor-cape: #9b1b30;
+  --strange-cloak: #b83a1e;
+  --eldritch-gold: #ffc94a;
+  /* Villain accents beyond Ultron: Mordo's robes and violet sorcery, Maestro's gamma
+     skin and gladiator bronze, Proxima's black armour and magenta spear-light, and
+     Doom's plate, cloak and green power. */
+  --mordo-robe: #1f4d4a;
+  --mordo-robe-dark: #12302e;
+  --mordo-energy: #b06cff;
+  --maestro-skin: #5dae3b;
+  --maestro-skin-dark: #2f6b22;
+  --maestro-armor: #6b4a2b;
+  --maestro-armor-dark: #3d2a17;
+  --proxima-armor: #2b2f45;
+  --proxima-armor-dark: #151829;
+  --proxima-energy: #ff4fa3;
+  --doom-armor: #2e6b34;
+  --doom-armor-dark: #17401e;
+  --doom-cloak: #1e5b3a;
+  --doom-energy: #7cff6b;
 
   /* --- Surfaces ----------------------------------------------------------- */
   --panel-bg: #12162a;

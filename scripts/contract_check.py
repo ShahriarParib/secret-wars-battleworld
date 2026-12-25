@@ -37,6 +37,11 @@ SYNERGY_COUNT = 5
 TRIAL_COUNT = 4
 RELIC_COUNT = 8
 
+# The live-combat layer. Every one of these is read by the stage and by the engine's
+# lane resolution, so a typo here has to fail before it reaches either.
+LANE_COUNT = 3
+LIVE_TICK_RATE_HZ = 60
+
 # Combat gauges. The engine reads these; nothing about them may be hardcoded in
 # TypeScript, so a typo here has to fail before it reaches the engine.
 CTB_THRESHOLD = 1000
@@ -258,6 +263,80 @@ def check_timing(rules: dict[str, Any]) -> list[str]:
     if feedback["hitstop_crit_ms"] < feedback["hitstop_ms"]:
         errors.append("timing.feedback.hitstop_crit_ms must not be shorter than hitstop_ms")
 
+    live = timing["live"]
+    if live["iframe_ms"] < live["dash_ms"]:
+        errors.append("timing.live.iframe_ms must cover the dash it protects")
+    if live["telegraph_ms"] <= 0 or live["auto_basic_ms"] <= 0:
+        errors.append("timing.live.telegraph_ms and auto_basic_ms must be positive")
+
+    return errors
+
+
+def check_live(rules: dict[str, Any]) -> list[str]:
+    """Validate the live-combat blocks the stage and the engine read.
+
+    The lane count and the tick rate are structural: the stage lays out its lanes from
+    one and steps its simulation at the other, so neither may drift from the values the
+    rest of the build assumes.
+    """
+    errors: list[str] = []
+    combat = rules["combat"]
+
+    defense = combat["defense"]
+    if defense["lanes"] != LANE_COUNT:
+        errors.append(f"combat.defense.lanes must be {LANE_COUNT}, got {defense['lanes']}")
+    if not 0 <= defense["guard_mitigation_pct"] < 100:
+        errors.append("combat.defense.guard_mitigation_pct must be in 0..99")
+    if defense["beam_reflect_pct"] > 100:
+        errors.append("combat.defense.beam_reflect_pct must not exceed 100")
+
+    hot_swap = combat["hot_swap"]
+    threshold = combat["turn_queue"]["ctb_threshold"]
+    if hot_swap["charge_grant"] != threshold:
+        errors.append(
+            "combat.hot_swap.charge_grant must equal combat.turn_queue.ctb_threshold, "
+            f"got {hot_swap['charge_grant']} and {threshold}"
+        )
+
+    if rules["game"]["tick_rate_hz"] != LIVE_TICK_RATE_HZ:
+        errors.append(
+            f"game.tick_rate_hz must be {LIVE_TICK_RATE_HZ}, got {rules['game']['tick_rate_hz']}"
+        )
+
+    return errors
+
+
+def check_body_parts(rules: dict[str, Any]) -> list[str]:
+    """Validate the aimed-attack block the engine scales a hit by.
+
+    The default part is the one an ability action that names no part resolves against, so
+    it has to be neutral: any other value would silently re-price every replay recorded
+    before aiming existed.
+    """
+    errors: list[str] = []
+    block = rules["combat"]["body_parts"]
+    parts = block["parts"]
+    ids = [part["id"] for part in parts]
+
+    if len(ids) != len(set(ids)):
+        errors.append(f"combat.body_parts.parts ids must be unique, got {ids}")
+
+    by_id = {part["id"]: part for part in parts}
+    regions = [part["region"] for part in parts]
+    if len(regions) != len(set(regions)):
+        errors.append(f"combat.body_parts.parts regions must be unique, got {regions}")
+
+    default = by_id.get(block["default_id"])
+    if default is None:
+        errors.append(
+            f"combat.body_parts.default_id {block['default_id']!r} is not one of {sorted(by_id)}"
+        )
+    elif default["damage_pct"] != 100 or default["extra_break_pips"] != 0:
+        errors.append(
+            "combat.body_parts.default_id must name a neutral part "
+            f"(damage_pct 100, extra_break_pips 0), got {default}"
+        )
+
     return errors
 
 
@@ -303,6 +382,110 @@ def check_trials(rules: dict[str, Any]) -> list[str]:
     return errors
 
 
+def check_progression(rules: dict[str, Any]) -> list[str]:
+    """Validate the persistent-progression block the profile and the hero card read.
+
+    A level buys a tier, so the cost table and the top level have to line up with the
+    tier ladder. A task naming a hero the roster does not have could never be completed,
+    so it fails here rather than silently never paying out.
+    """
+    errors: list[str] = []
+    progression = rules["progression"]
+    max_level = progression["max_level"]
+
+    top_tier = max(tier["tier"] for hero in rules["heroes"] for tier in hero["tiers"])
+    if max_level - 1 != top_tier:
+        errors.append(
+            f"progression.max_level must be one above the top tier ({top_tier}), got {max_level}"
+        )
+
+    costs = progression["level_up_cost"]
+    if len(costs) != max_level - 1:
+        errors.append(
+            f"progression.level_up_cost must hold max_level - 1 entries, got {len(costs)}"
+        )
+
+    hero_ids = {hero["id"] for hero in rules["heroes"]}
+    task_ids: set[str] = set()
+    for task in progression["tasks"]:
+        if task["id"] in task_ids:
+            errors.append(f"progression.tasks: duplicate task id {task['id']}")
+        task_ids.add(task["id"])
+        if task["hero_id"] not in hero_ids:
+            errors.append(f"progression.tasks.{task['id']}: unknown hero {task['hero_id']}")
+        if task["goal"] < 1:
+            errors.append(f"progression.tasks.{task['id']}: goal must be positive")
+
+    return errors
+
+
+def check_mini_trials(rules: dict[str, Any]) -> list[str]:
+    """Validate the three mini-game blocks added alongside Arc Calibration.
+
+    Each trial that ships a mini-game must carry exactly its own block, so a screen can
+    never be handed a trial whose tuning it cannot read.
+    """
+    errors: list[str] = []
+    blocks = {
+        "vibranium_ricochet": "ricochet",
+        "bifrost_forge_surge": "forge",
+        "sanctum_sigil_trace": "sigil",
+    }
+    by_id = {trial["id"]: trial for trial in rules["trials"]}
+
+    for trial_id, block in blocks.items():
+        trial = by_id.get(trial_id)
+        if trial is None:
+            errors.append(f"trial {trial_id} is missing")
+            continue
+        tuning = trial.get(block)
+        if tuning is None:
+            errors.append(f"{trial_id} must carry a {block} block")
+            continue
+        if tuning["rearm_ms"] >= tuning["duration_ms"]:
+            errors.append(f"{trial_id}.{block}.rearm_ms must be shorter than duration_ms")
+        if tuning["points_per_good"] > tuning["points_per_perfect"]:
+            errors.append(
+                f"{trial_id}.{block}.points_per_good must not exceed points_per_perfect"
+            )
+        cutoffs = trial["rank_cutoffs"]
+        if not cutoffs["S"] >= cutoffs["A"] >= cutoffs["B"]:
+            errors.append(f"{trial_id}.rank_cutoffs must be descending")
+
+    ricochet = by_id.get("vibranium_ricochet", {}).get("ricochet")
+    if ricochet is not None:
+        if ricochet["min_sweep_ms"] > ricochet["base_sweep_ms"]:
+            errors.append(
+                "vibranium_ricochet.ricochet.min_sweep_ms must not exceed base_sweep_ms"
+            )
+        if ricochet["combo_mult_pct"] < 100:
+            errors.append("vibranium_ricochet.ricochet.combo_mult_pct must be at least 100")
+
+    forge = by_id.get("bifrost_forge_surge", {}).get("forge")
+    if forge is not None:
+        if forge["min_cycle_ms"] > forge["base_cycle_ms"]:
+            errors.append("bifrost_forge_surge.forge.min_cycle_ms must not exceed base_cycle_ms")
+        if forge["stall_ms"] >= forge["duration_ms"]:
+            errors.append("bifrost_forge_surge.forge.stall_ms must be shorter than duration_ms")
+        if forge["instability_pct_per_miss"] > forge["instability_max_pct"]:
+            errors.append(
+                "bifrost_forge_surge.forge.instability_pct_per_miss must not exceed "
+                "instability_max_pct"
+            )
+
+    sigil = by_id.get("sanctum_sigil_trace", {}).get("sigil")
+    if sigil is not None:
+        if sigil["max_spin_deg_per_s"] < sigil["base_spin_deg_per_s"]:
+            errors.append(
+                "sanctum_sigil_trace.sigil.max_spin_deg_per_s must not be below "
+                "base_spin_deg_per_s"
+            )
+        if sigil["sweet_spot_deg"] * 2 > 360:
+            errors.append("sanctum_sigil_trace.sigil.sweet_spot_deg must leave part of the ring unlit")
+
+    return errors
+
+
 def main() -> int:
     if not RULES_PATH.is_file():
         print(f"::error::missing contract {RULES_PATH}")
@@ -323,7 +506,11 @@ def main() -> int:
         *check_combat(rules),
         *check_scoring(rules),
         *check_timing(rules),
+        *check_live(rules),
+        *check_body_parts(rules),
+        *check_progression(rules),
         *check_trials(rules),
+        *check_mini_trials(rules),
     ]
 
     if errors:

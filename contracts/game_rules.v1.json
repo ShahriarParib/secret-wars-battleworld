@@ -9,7 +9,7 @@
   },
   "formulas": {
     "note": "Integer-only, floor division at every step, so TypeScript and Python agree bit for bit. Each step is listed in order; skip a step when its condition is false.",
-    "calc_damage": "1) raw = atk * power_pct // 100; 2) if crit: raw = raw * crit_mult_pct // 100; 3) if target broken: raw = raw * break_mult_pct // 100; 4) dmg = raw * 100 // (100 + def); 5) return max(1, dmg)",
+    "calc_damage": "1) raw = atk * power_pct // 100; 2) if crit: raw = raw * crit_mult_pct // 100; 3) if target broken: raw = raw * break_mult_pct // 100; 4) raw = raw * body_part_pct // 100; 5) dmg = raw * 100 // (100 + def); 6) return max(1, dmg)",
     "calc_incoming_damage": "1) mitigated = raw * 100 // (100 + def); 2) absorbed = min(shield, mitigated); 3) return mitigated - absorbed",
     "cap_reflect": "min(mitigated * reflect_pct // 100, reflect_cap)",
     "turn_bonus": "max(0, par_turns - turns_taken) * points_per_turn_saved",
@@ -53,7 +53,11 @@
     "synergy": {
       "min": 0,
       "max": 200,
-      "gain_by_slot": { "basic": 10, "skill": 15, "ult": 25 },
+      "gain_by_slot": {
+        "basic": 10,
+        "skill": 15,
+        "ult": 25
+      },
       "note": "The party's shared Synergy gauge. Each hero ability adds its slot's gain, clamped to max."
     },
     "team_up": {
@@ -66,6 +70,113 @@
       "move_id": "beyonder_collapse",
       "countdown_turns": 3,
       "note": "In Doom's final phase this move is announced and counts down by one on each of Doom's turns. At 0 it resolves. The countdown is stated in the announcement so the player can race it; breaking Doom's armor adds combat.armor_break.delay_collapse_on_break turns."
+    },
+    "defense": {
+      "lanes": 3,
+      "guard_mitigation_pct": 50,
+      "beam_every_n_villain_turns": 3,
+      "beam_reflect_pct": 60,
+      "beam_reflect_cap": 500,
+      "note": "Live-combat defence. Every villain turn that strikes hits exactly one lane, and the lane is the villain's own turn count mod lanes, so it is derived from the replay and never random. A hero standing in another lane takes nothing from that strike: that is a dodge. A hero may guard instead: the strike's damage is reduced by guard_mitigation_pct, and when the strike is a gold beam -- every beam_every_n_villain_turns-th striking turn -- the guard also reflects beam_reflect_pct of the mitigated damage back at the villain, capped at beam_reflect_cap. A guard lasts until the villain's next turn. A hero who has never been placed in a lane is outside the lane system and is hit normally, so a replay that records no defence actions resolves exactly as it did before this block existed."
+    },
+    "hot_swap": {
+      "charge_grant": 1000,
+      "cooldown_turns": 3,
+      "note": "A hot-swap is a free interrupt: it raises one hero's charge to charge_grant so the turn queue picks them on its next tick. It consumes no turn and leaves the acting hero's turn intact, and it cannot be used again until cooldown_turns turns have passed. charge_grant equals combat.turn_queue.ctb_threshold so a swapped hero is always ready on the next tick."
+    },
+    "body_parts": {
+      "default_id": "chest",
+      "parts": [
+        {
+          "id": "head",
+          "name": "Head",
+          "region": "head",
+          "damage_pct": 150,
+          "extra_break_pips": 0
+        },
+        {
+          "id": "chest",
+          "name": "Chest",
+          "region": "chest",
+          "damage_pct": 100,
+          "extra_break_pips": 0
+        },
+        {
+          "id": "arm",
+          "name": "Arm",
+          "region": "arm",
+          "damage_pct": 80,
+          "extra_break_pips": 1
+        },
+        {
+          "id": "leg",
+          "name": "Leg",
+          "region": "leg",
+          "damage_pct": 70,
+          "extra_break_pips": 2
+        }
+      ],
+      "note": "Aimed attacks. A hero ability may name the villain body part it strikes; the part scales the ability's damage by damage_pct as step 4 of calc_damage and adds extra_break_pips to the armor break it causes. region is the area of the villain's rig the part occupies, so the stage can turn a click into a part without knowing any balance number. Aiming is recorded on the ability's own replay action, so the server re-derives it. The part named by default_id must have damage_pct 100 and extra_break_pips 0, so an ability action that names no part -- every replay recorded before this block existed -- resolves exactly as it did before."
+    },
+    "realtime": {
+      "note": "Continuous combat. The fight is a fixed-tick simulation at game.tick_rate_hz: every tick advances the world by one step and every player decision is recorded against the tick it was taken on, so the server can re-run the same ticks and reach the same result. All distances are stage units, all durations are ticks, and every number is an integer. The villain attacks on its own timer; a hero avoids an attack by leaving the zone the telegraph marked, by guarding, or by dashing through it.",
+      "turn_ticks": 150,
+      "turn_ticks_note": "The length of one turn, in ticks. The contract's turn-based numbers keep their meaning in real time: an ability with cooldown_turns N is unavailable for N * turn_ticks ticks, and a fight's turns_taken for scoring is the number of whole turn_ticks it lasted, rounded up.",
+      "hero": {
+        "arena_width": 1000,
+        "arena_height": 600,
+        "start_x": 160,
+        "start_y": 300,
+        "radius": 30,
+        "move_speed": 6,
+        "dash_speed": 20,
+        "dash_ticks": 10,
+        "iframe_ticks": 18,
+        "guard_mitigation_pct": 50,
+        "guard_ticks": 90,
+        "guard_cooldown_ticks": 150,
+        "guard_reflect_pct": 0,
+        "note": "move_speed and dash_speed are stage units per tick, applied along the held direction on each axis without normalisation, so a diagonal step moves move_speed on both axes. A dash moves the hero for dash_ticks and leaves them untouchable for iframe_ticks, which must cover the dash. A guard lasts guard_ticks, cuts an incoming hit by guard_mitigation_pct and reflects guard_reflect_pct of the mitigated damage. arena_width and arena_height bound the hero's position; radius is the hero's hit circle; start_x and start_y are where a hero enters the fight."
+      },
+      "villain": {
+        "x": 860,
+        "y": 300,
+        "radius": 60,
+        "attack_interval_ticks": 150,
+        "stagger_ticks": 180,
+        "overload_ticks": 300,
+        "collapse_countdown_ticks": 600,
+        "note": "x and y are where the villain stands. attack_interval_ticks is the pause between the villain's attacks. A staggered villain does not advance that timer, so breaking its armor buys stagger_ticks of free hits. Overload lasts overload_ticks instead of a number of turns, and BEYONDER COLLAPSE counts down collapse_countdown_ticks once it has been announced."
+      },
+      "projectile": {
+        "hero_travel_ticks": 24,
+        "note": "A hero ability resolves when its projectile arrives, hero_travel_ticks after it was cast. A villain projectile's travel time is stated on the pattern that fired it."
+      },
+      "patterns": [
+        {
+          "id": "sweep_beam",
+          "kind": "beam",
+          "power_pct": 100,
+          "telegraph_ticks": 45,
+          "half_width": 80
+        },
+        {
+          "id": "ground_slam",
+          "kind": "slam",
+          "power_pct": 120,
+          "telegraph_ticks": 60,
+          "radius": 150
+        },
+        {
+          "id": "seeker_volley",
+          "kind": "volley",
+          "power_pct": 90,
+          "telegraph_ticks": 30,
+          "travel_ticks": 36,
+          "radius": 70
+        }
+      ],
+      "patterns_note": "The villain cycles through these patterns in order, one per attack. A beam is a horizontal band across the whole arena, centred on where the hero stood when the telegraph began, and half_width wide either side; a guard reflects it. A slam is a circle of the stated radius centred on where the hero stood when the telegraph began. A volley is a projectile that leaves the villain when the telegraph ends and lands travel_ticks later on the hero's position at that moment. Each pattern's zone is fixed when its telegraph begins, so leaving it is always enough to avoid the hit."
     }
   },
   "timing": {
@@ -92,6 +203,14 @@
       "hero_strike_ms": 520,
       "villain_strike_ms": 640,
       "turn_gap_ms": 260
+    },
+    "live": {
+      "telegraph_ms": 700,
+      "auto_basic_ms": 1500,
+      "hero_ready_gap_ms": 120,
+      "dash_ms": 160,
+      "iframe_ms": 320,
+      "note": "Presentation timing for live combat. The simulation advances in fixed ticks of game.tick_rate_hz, so these durations are whole numbers of ticks and the stage converts them. telegraph_ms is how long a villain's lane warning is shown before the strike resolves, auto_basic_ms is how long a ready hero waits before the stage fires their basic attack for them, hero_ready_gap_ms is the pause after one hero acts before the queue is consulted again, and dash_ms and iframe_ms are the lane-change animation and its brief invulnerability window. None of it changes damage: a dodge or a guard is decided by the recorded action, never by a frame time."
     }
   },
   "heroes": [
@@ -99,80 +218,343 @@
       "id": "iron_man_mk85",
       "name": "Iron Man",
       "title": "MK-85",
-      "tags": ["tech", "armor", "ranged"],
+      "tags": [
+        "tech",
+        "armor",
+        "ranged"
+      ],
       "tiers": [
-        { "tier": 0, "hp": 1000, "atk": 120, "def": 90, "spd": 110, "crit": 5 },
-        { "tier": 1, "hp": 1150, "atk": 135, "def": 100, "spd": 112, "crit": 7 },
-        { "tier": 2, "hp": 1300, "atk": 150, "def": 110, "spd": 114, "crit": 9 },
-        { "tier": 3, "hp": 1450, "atk": 165, "def": 120, "spd": 116, "crit": 12 }
+        {
+          "tier": 0,
+          "hp": 1000,
+          "atk": 120,
+          "def": 90,
+          "spd": 110,
+          "crit": 5
+        },
+        {
+          "tier": 1,
+          "hp": 1150,
+          "atk": 135,
+          "def": 100,
+          "spd": 112,
+          "crit": 7
+        },
+        {
+          "tier": 2,
+          "hp": 1300,
+          "atk": 150,
+          "def": 110,
+          "spd": 114,
+          "crit": 9
+        },
+        {
+          "tier": 3,
+          "hp": 1450,
+          "atk": 165,
+          "def": 120,
+          "spd": 116,
+          "crit": 12
+        }
       ],
       "kit": {
-        "basic": { "id": "repulsor_burst", "name": "Repulsor Burst", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 10, "break_pips": 1, "target": "single" },
-        "skill": { "id": "unibeam", "name": "Unibeam", "power_pct": 220, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "single" },
-        "ult": { "id": "charged_repulsor", "name": "Charged Repulsor", "power_pct": 400, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 3, "target": "single" }
+        "basic": {
+          "id": "repulsor_burst",
+          "name": "Repulsor Burst",
+          "power_pct": 100,
+          "cooldown_turns": 0,
+          "energy_cost": 0,
+          "energy_gain": 10,
+          "break_pips": 1,
+          "target": "single"
+        },
+        "skill": {
+          "id": "unibeam",
+          "name": "Unibeam",
+          "power_pct": 220,
+          "cooldown_turns": 3,
+          "energy_cost": 0,
+          "energy_gain": 0,
+          "break_pips": 2,
+          "target": "single"
+        },
+        "ult": {
+          "id": "charged_repulsor",
+          "name": "Charged Repulsor",
+          "power_pct": 400,
+          "cooldown_turns": 5,
+          "energy_cost": 100,
+          "energy_gain": 0,
+          "break_pips": 3,
+          "target": "single"
+        }
       },
-      "s_rank_perk": { "id": "arc_overdrive", "name": "Arc Overdrive", "description": "Against a broken target, crit chance rises by 10.", "crit_bonus_vs_broken": 10 }
+      "s_rank_perk": {
+        "id": "arc_overdrive",
+        "name": "Arc Overdrive",
+        "description": "Against a broken target, crit chance rises by 10.",
+        "crit_bonus_vs_broken": 10
+      }
     },
     {
       "id": "captain_america",
       "name": "Captain America",
       "title": "First Avenger",
-      "tags": ["tactician", "shield", "melee"],
+      "tags": [
+        "tactician",
+        "shield",
+        "melee"
+      ],
       "tiers": [
-        { "tier": 0, "hp": 1150, "atk": 105, "def": 120, "spd": 100, "crit": 5 },
-        { "tier": 1, "hp": 1300, "atk": 118, "def": 130, "spd": 102, "crit": 7 },
-        { "tier": 2, "hp": 1450, "atk": 131, "def": 140, "spd": 104, "crit": 9 },
-        { "tier": 3, "hp": 1600, "atk": 144, "def": 150, "spd": 106, "crit": 12 }
+        {
+          "tier": 0,
+          "hp": 1150,
+          "atk": 105,
+          "def": 120,
+          "spd": 100,
+          "crit": 5
+        },
+        {
+          "tier": 1,
+          "hp": 1300,
+          "atk": 118,
+          "def": 130,
+          "spd": 102,
+          "crit": 7
+        },
+        {
+          "tier": 2,
+          "hp": 1450,
+          "atk": 131,
+          "def": 140,
+          "spd": 104,
+          "crit": 9
+        },
+        {
+          "tier": 3,
+          "hp": 1600,
+          "atk": 144,
+          "def": 150,
+          "spd": 106,
+          "crit": 12
+        }
       ],
       "kit": {
-        "basic": { "id": "shield_bash", "name": "Shield Bash", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 12, "break_pips": 1, "target": "single" },
-        "skill": { "id": "vibranium_ricochet", "name": "Vibranium Ricochet", "power_pct": 180, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "all" },
-        "ult": { "id": "aegis_counter", "name": "Aegis Counter", "power_pct": 300, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 2, "target": "single", "shield_hp": 350 }
+        "basic": {
+          "id": "shield_bash",
+          "name": "Shield Bash",
+          "power_pct": 100,
+          "cooldown_turns": 0,
+          "energy_cost": 0,
+          "energy_gain": 12,
+          "break_pips": 1,
+          "target": "single"
+        },
+        "skill": {
+          "id": "vibranium_ricochet",
+          "name": "Vibranium Ricochet",
+          "power_pct": 180,
+          "cooldown_turns": 3,
+          "energy_cost": 0,
+          "energy_gain": 0,
+          "break_pips": 2,
+          "target": "all"
+        },
+        "ult": {
+          "id": "aegis_counter",
+          "name": "Aegis Counter",
+          "power_pct": 300,
+          "cooldown_turns": 5,
+          "energy_cost": 100,
+          "energy_gain": 0,
+          "break_pips": 2,
+          "target": "single",
+          "shield_hp": 350
+        }
       },
-      "s_rank_perk": { "id": "mirror_aegis", "name": "Mirror Aegis", "description": "Reflects a share of mitigated damage back at the attacker, up to a cap.", "reflect_pct": 35, "reflect_cap": 400 }
+      "s_rank_perk": {
+        "id": "mirror_aegis",
+        "name": "Mirror Aegis",
+        "description": "Reflects a share of mitigated damage back at the attacker, up to a cap.",
+        "reflect_pct": 35,
+        "reflect_cap": 400
+      }
     },
     {
       "id": "thor_stormbreaker",
       "name": "Thor",
       "title": "Stormbreaker",
-      "tags": ["asgardian", "storm", "melee"],
+      "tags": [
+        "asgardian",
+        "storm",
+        "melee"
+      ],
       "tiers": [
-        { "tier": 0, "hp": 1300, "atk": 140, "def": 100, "spd": 90, "crit": 8 },
-        { "tier": 1, "hp": 1450, "atk": 155, "def": 110, "spd": 92, "crit": 10 },
-        { "tier": 2, "hp": 1600, "atk": 170, "def": 120, "spd": 94, "crit": 12 },
-        { "tier": 3, "hp": 1750, "atk": 185, "def": 130, "spd": 96, "crit": 15 }
+        {
+          "tier": 0,
+          "hp": 1300,
+          "atk": 140,
+          "def": 100,
+          "spd": 90,
+          "crit": 8
+        },
+        {
+          "tier": 1,
+          "hp": 1450,
+          "atk": 155,
+          "def": 110,
+          "spd": 92,
+          "crit": 10
+        },
+        {
+          "tier": 2,
+          "hp": 1600,
+          "atk": 170,
+          "def": 120,
+          "spd": 94,
+          "crit": 12
+        },
+        {
+          "tier": 3,
+          "hp": 1750,
+          "atk": 185,
+          "def": 130,
+          "spd": 96,
+          "crit": 15
+        }
       ],
       "kit": {
-        "basic": { "id": "stormbreaker_cleave", "name": "Stormbreaker Cleave", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 10, "break_pips": 1, "target": "single" },
-        "skill": { "id": "thunder_caller", "name": "Thunder Caller", "power_pct": 200, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "all" },
-        "ult": { "id": "bifrost_forge_surge", "name": "Bifrost Forge Surge", "power_pct": 380, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 4, "target": "all" }
+        "basic": {
+          "id": "stormbreaker_cleave",
+          "name": "Stormbreaker Cleave",
+          "power_pct": 100,
+          "cooldown_turns": 0,
+          "energy_cost": 0,
+          "energy_gain": 10,
+          "break_pips": 1,
+          "target": "single"
+        },
+        "skill": {
+          "id": "thunder_caller",
+          "name": "Thunder Caller",
+          "power_pct": 200,
+          "cooldown_turns": 3,
+          "energy_cost": 0,
+          "energy_gain": 0,
+          "break_pips": 2,
+          "target": "all"
+        },
+        "ult": {
+          "id": "bifrost_forge_surge",
+          "name": "Bifrost Forge Surge",
+          "power_pct": 380,
+          "cooldown_turns": 5,
+          "energy_cost": 100,
+          "energy_gain": 0,
+          "break_pips": 4,
+          "target": "all"
+        }
       },
-      "s_rank_perk": { "id": "thunderhead", "name": "Thunderhead", "description": "Every ability adds one extra break pip.", "extra_break_pips": 1 }
+      "s_rank_perk": {
+        "id": "thunderhead",
+        "name": "Thunderhead",
+        "description": "Every ability adds one extra break pip.",
+        "extra_break_pips": 1
+      }
     },
     {
       "id": "doctor_strange",
       "name": "Doctor Strange",
       "title": "Sorcerer Supreme",
-      "tags": ["mystic", "support", "ranged"],
+      "tags": [
+        "mystic",
+        "support",
+        "ranged"
+      ],
       "tiers": [
-        { "tier": 0, "hp": 900, "atk": 115, "def": 80, "spd": 105, "crit": 6 },
-        { "tier": 1, "hp": 1020, "atk": 128, "def": 90, "spd": 107, "crit": 8 },
-        { "tier": 2, "hp": 1140, "atk": 141, "def": 100, "spd": 109, "crit": 10 },
-        { "tier": 3, "hp": 1260, "atk": 154, "def": 110, "spd": 111, "crit": 13 }
+        {
+          "tier": 0,
+          "hp": 900,
+          "atk": 115,
+          "def": 80,
+          "spd": 105,
+          "crit": 6
+        },
+        {
+          "tier": 1,
+          "hp": 1020,
+          "atk": 128,
+          "def": 90,
+          "spd": 107,
+          "crit": 8
+        },
+        {
+          "tier": 2,
+          "hp": 1140,
+          "atk": 141,
+          "def": 100,
+          "spd": 109,
+          "crit": 10
+        },
+        {
+          "tier": 3,
+          "hp": 1260,
+          "atk": 154,
+          "def": 110,
+          "spd": 111,
+          "crit": 13
+        }
       ],
       "kit": {
-        "basic": { "id": "bolt_of_balthakk", "name": "Bolt of Balthakk", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 12, "break_pips": 1, "target": "single" },
-        "skill": { "id": "astral_portals", "name": "Astral Portals", "power_pct": 160, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 1, "target": "all", "heal_hp": 250 },
-        "ult": { "id": "eye_of_agamotto", "name": "Eye of Agamotto", "power_pct": 260, "cooldown_turns": 6, "energy_cost": 100, "energy_gain": 0, "break_pips": 2, "target": "all", "heal_hp": 500 }
+        "basic": {
+          "id": "bolt_of_balthakk",
+          "name": "Bolt of Balthakk",
+          "power_pct": 100,
+          "cooldown_turns": 0,
+          "energy_cost": 0,
+          "energy_gain": 12,
+          "break_pips": 1,
+          "target": "single"
+        },
+        "skill": {
+          "id": "astral_portals",
+          "name": "Astral Portals",
+          "power_pct": 160,
+          "cooldown_turns": 3,
+          "energy_cost": 0,
+          "energy_gain": 0,
+          "break_pips": 1,
+          "target": "all",
+          "heal_hp": 250
+        },
+        "ult": {
+          "id": "eye_of_agamotto",
+          "name": "Eye of Agamotto",
+          "power_pct": 260,
+          "cooldown_turns": 6,
+          "energy_cost": 100,
+          "energy_gain": 0,
+          "break_pips": 2,
+          "target": "all",
+          "heal_hp": 500
+        }
       },
-      "s_rank_perk": { "id": "sanctum_sigil", "name": "Sanctum Sigil", "description": "Heals from Strange's kit grant the target one break pip of protection.", "heal_break_guard_pips": 1 }
+      "s_rank_perk": {
+        "id": "sanctum_sigil",
+        "name": "Sanctum Sigil",
+        "description": "Heals from Strange's kit grant the target one break pip of protection.",
+        "heal_break_guard_pips": 1
+      }
     }
   ],
   "synergies": [
     {
       "id": "charged_repulsor",
       "name": "Charged Repulsor",
-      "heroes": ["iron_man_mk85", "thor_stormbreaker"],
+      "heroes": [
+        "iron_man_mk85",
+        "thor_stormbreaker"
+      ],
       "description": "Thor charges the repulsor array; Iron Man's next Unibeam hits every enemy.",
       "power_pct": 320,
       "break_pips": 3,
@@ -182,7 +564,10 @@
     {
       "id": "concussive_prism",
       "name": "Concussive Prism",
-      "heroes": ["iron_man_mk85", "doctor_strange"],
+      "heroes": [
+        "iron_man_mk85",
+        "doctor_strange"
+      ],
       "description": "A prism of refracted repulsor fire staggers the target.",
       "power_pct": 280,
       "break_pips": 4,
@@ -192,7 +577,10 @@
     {
       "id": "astral_portals",
       "name": "Astral Portals",
-      "heroes": ["doctor_strange", "thor_stormbreaker"],
+      "heroes": [
+        "doctor_strange",
+        "thor_stormbreaker"
+      ],
       "description": "Stormbreaker is thrown through a portal and lands behind the enemy line.",
       "power_pct": 340,
       "break_pips": 3,
@@ -202,7 +590,10 @@
     {
       "id": "mirror_aegis",
       "name": "Mirror Aegis",
-      "heroes": ["captain_america", "doctor_strange"],
+      "heroes": [
+        "captain_america",
+        "doctor_strange"
+      ],
       "description": "The shield becomes a mirror ward that reflects the next hit.",
       "power_pct": 0,
       "shield_hp": 500,
@@ -215,7 +606,12 @@
       "id": "trinity_convergence",
       "name": "Trinity Convergence",
       "alt_name": "Battleworld Omega",
-      "heroes": ["iron_man_mk85", "captain_america", "thor_stormbreaker", "doctor_strange"],
+      "heroes": [
+        "iron_man_mk85",
+        "captain_america",
+        "thor_stormbreaker",
+        "doctor_strange"
+      ],
       "description": "All four act at once. Battleworld Omega damage plus a full-party shield.",
       "power_pct": 520,
       "break_pips": 6,
@@ -231,7 +627,12 @@
       "hero_id": "iron_man_mk85",
       "par_turns": 6,
       "min_clear_ms": 120000,
-      "rank_cutoffs": { "S": 9000, "A": 7000, "B": 5000, "C": 0 },
+      "rank_cutoffs": {
+        "S": 9000,
+        "A": 7000,
+        "B": 5000,
+        "C": 0
+      },
       "arc": {
         "note": "Three reactor arcs spin around the arc reactor; each press locks the next arc and is graded by the angular distance between its needle and the centre of the gold sweet spot. A lock is graded PERFECT inside perfect_fraction_pct of the sweet spot's half-width and GOOD inside the half-width; anything else is a MISS. Spin starts at base_spin_deg_per_s and gains spin_gain_deg_per_s per lock up to max_spin_deg_per_s, so the run tightens as it goes. A miss adds heat, a hit cools it, and heat at heat_max_pct forces a vent that locks every arc for vent_ms. A hit pays its base points times overdrive_mult_pct when the streak has reached overdrive_streak, plus streak_bonus_points per consecutive hit up to overdrive_streak. Every number the mini-game uses is read from here.",
         "duration_ms": 30000,
@@ -260,7 +661,28 @@
       "hero_id": "captain_america",
       "par_turns": 7,
       "min_clear_ms": 140000,
-      "rank_cutoffs": { "S": 8500, "A": 6500, "B": 4500, "C": 0 }
+      "rank_cutoffs": {
+        "S": 8500,
+        "A": 6500,
+        "B": 4500,
+        "C": 0
+      },
+      "ricochet": {
+        "note": "The shield crosses a track and the player throws it back. Each lock is graded by how far the shield marker is from the centre of the gold band: PERFECT inside perfect_fraction_pct of the band's half-width, GOOD inside the half-width, otherwise a MISS. Every lock speeds the crossing up by sweep_gain_ms until min_sweep_ms. A streak of combo_streak locks enters Combo, which pays combo_mult_pct of the base points. A miss costs combo_penalty_points and resets the streak. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "rearm_ms": 450,
+        "base_sweep_ms": 900,
+        "sweep_gain_ms": 40,
+        "min_sweep_ms": 420,
+        "sweet_spot_pct": 22,
+        "perfect_fraction_pct": 50,
+        "combo_streak": 3,
+        "combo_mult_pct": 150,
+        "combo_penalty_points": 60,
+        "points_per_perfect": 260,
+        "points_per_good": 130,
+        "streak_bonus_points": 30
+      }
     },
     {
       "id": "bifrost_forge_surge",
@@ -268,7 +690,32 @@
       "hero_id": "thor_stormbreaker",
       "par_turns": 6,
       "min_clear_ms": 120000,
-      "rank_cutoffs": { "S": 9500, "A": 7500, "B": 5500, "C": 0 }
+      "rank_cutoffs": {
+        "S": 9500,
+        "A": 7500,
+        "B": 5500,
+        "C": 0
+      },
+      "forge": {
+        "note": "The forge charges and the player strikes at the peak. The charge rises from 0 to 100 and back down once per cycle; a lock is graded by its distance from the peak band. A hit banks charge_pct_per_hit of the surge, a miss adds instability_pct_per_miss, and instability at instability_max_pct stalls the forge for stall_ms. Banking surge to surge_target_pct releases a Surge that pays surge_bonus_points once. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "rearm_ms": 400,
+        "base_cycle_ms": 1100,
+        "cycle_gain_ms": 50,
+        "min_cycle_ms": 600,
+        "peak_band_pct": 20,
+        "perfect_fraction_pct": 50,
+        "charge_pct_per_hit": 25,
+        "instability_pct_per_miss": 25,
+        "instability_max_pct": 100,
+        "instability_cool_per_hit_pct": 10,
+        "stall_ms": 1000,
+        "surge_target_pct": 100,
+        "surge_bonus_points": 600,
+        "points_per_perfect": 300,
+        "points_per_good": 150,
+        "streak_bonus_points": 30
+      }
     },
     {
       "id": "sanctum_sigil_trace",
@@ -276,7 +723,29 @@
       "hero_id": "doctor_strange",
       "par_turns": 8,
       "min_clear_ms": 160000,
-      "rank_cutoffs": { "S": 8000, "A": 6000, "B": 4000, "C": 0 }
+      "rank_cutoffs": {
+        "S": 8000,
+        "A": 6000,
+        "B": 4000,
+        "C": 0
+      },
+      "sigil": {
+        "note": "A mandala of nodes turns under a fixed needle and the player seals the lit node. The lit node advances by one after each seal, so the whole sigil is traced in order. A seal is graded by the angular distance between the lit node and the needle. A wrong seal costs wrong_seal_pct of the trace and breaks the streak; tracing trace_target_pct of the sigil completes it for completion_bonus_points and starts a new, faster rotation. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "nodes": 6,
+        "rearm_ms": 400,
+        "base_spin_deg_per_s": 150,
+        "spin_gain_deg_per_s": 10,
+        "max_spin_deg_per_s": 300,
+        "sweet_spot_deg": 44,
+        "perfect_fraction_pct": 50,
+        "wrong_seal_pct": 10,
+        "trace_target_pct": 100,
+        "completion_bonus_points": 500,
+        "points_per_perfect": 240,
+        "points_per_good": 120,
+        "streak_bonus_points": 25
+      }
     }
   ],
   "villains": [
@@ -290,10 +759,16 @@
       "spd": 95,
       "crit": 5,
       "break_pips": 6,
-      "weaknesses": ["storm", "mystic"],
+      "weaknesses": [
+        "storm",
+        "mystic"
+      ],
       "score_value": 5000,
       "par_turns": 10,
-      "relics": ["cradle_core", "subroutine_shard"]
+      "relics": [
+        "cradle_core",
+        "subroutine_shard"
+      ]
     },
     {
       "id": "baron_mordo",
@@ -305,10 +780,16 @@
       "spd": 105,
       "crit": 8,
       "break_pips": 6,
-      "weaknesses": ["tech", "melee"],
+      "weaknesses": [
+        "tech",
+        "melee"
+      ],
       "score_value": 5000,
       "par_turns": 10,
-      "relics": ["watoomb_fragment", "mirror_dimension_shard"]
+      "relics": [
+        "watoomb_fragment",
+        "mirror_dimension_shard"
+      ]
     },
     {
       "id": "baron_maestro",
@@ -320,10 +801,16 @@
       "spd": 85,
       "crit": 6,
       "break_pips": 7,
-      "weaknesses": ["mystic", "shield"],
+      "weaknesses": [
+        "mystic",
+        "shield"
+      ],
       "score_value": 5000,
       "par_turns": 11,
-      "relics": ["gamma_heart", "worldbreaker_knuckle"]
+      "relics": [
+        "gamma_heart",
+        "worldbreaker_knuckle"
+      ]
     },
     {
       "id": "proxima_midnight",
@@ -335,10 +822,16 @@
       "spd": 120,
       "crit": 12,
       "break_pips": 5,
-      "weaknesses": ["armor", "asgardian"],
+      "weaknesses": [
+        "armor",
+        "asgardian"
+      ],
       "score_value": 5000,
       "par_turns": 9,
-      "relics": ["glider_lance_tip", "black_order_sigil"]
+      "relics": [
+        "glider_lance_tip",
+        "black_order_sigil"
+      ]
     },
     {
       "id": "god_emperor_doom",
@@ -357,10 +850,23 @@
           "spd": 100,
           "crit": 8,
           "break_pips": 6,
-          "weaknesses": ["storm", "mystic"],
+          "weaknesses": [
+            "storm",
+            "mystic"
+          ],
           "moves": [
-            { "id": "imperial_decree", "name": "Imperial Decree", "power_pct": 120, "target": "single" },
-            { "id": "doombot_volley", "name": "Doombot Volley", "power_pct": 90, "target": "all" }
+            {
+              "id": "imperial_decree",
+              "name": "Imperial Decree",
+              "power_pct": 120,
+              "target": "single"
+            },
+            {
+              "id": "doombot_volley",
+              "name": "Doombot Volley",
+              "power_pct": 90,
+              "target": "all"
+            }
           ]
         },
         {
@@ -372,10 +878,23 @@
           "spd": 110,
           "crit": 10,
           "break_pips": 6,
-          "weaknesses": ["tech", "shield"],
+          "weaknesses": [
+            "tech",
+            "shield"
+          ],
           "moves": [
-            { "id": "worldbreaker_wave", "name": "Worldbreaker Wave", "power_pct": 150, "target": "all" },
-            { "id": "cosmic_flare", "name": "Cosmic Flare", "power_pct": 180, "target": "single" }
+            {
+              "id": "worldbreaker_wave",
+              "name": "Worldbreaker Wave",
+              "power_pct": 150,
+              "target": "all"
+            },
+            {
+              "id": "cosmic_flare",
+              "name": "Cosmic Flare",
+              "power_pct": 180,
+              "target": "single"
+            }
           ]
         },
         {
@@ -387,7 +906,10 @@
           "spd": 120,
           "crit": 15,
           "break_pips": 8,
-          "weaknesses": ["asgardian", "tactician"],
+          "weaknesses": [
+            "asgardian",
+            "tactician"
+          ],
           "moves": [
             {
               "id": "beyonder_collapse",
@@ -403,19 +925,80 @@
     }
   ],
   "relics": [
-    { "id": "cradle_core", "name": "Cradle Core", "baron_id": "ultron_prime", "bonus": { "atk": 10 } },
-    { "id": "subroutine_shard", "name": "Subroutine Shard", "baron_id": "ultron_prime", "bonus": { "spd": 4 } },
-    { "id": "watoomb_fragment", "name": "Staff of Watoomb Fragment", "baron_id": "baron_mordo", "bonus": { "crit": 3 } },
-    { "id": "mirror_dimension_shard", "name": "Mirror Dimension Shard", "baron_id": "baron_mordo", "bonus": { "def": 12 } },
-    { "id": "gamma_heart", "name": "Gamma Heart", "baron_id": "baron_maestro", "bonus": { "hp": 150 } },
-    { "id": "worldbreaker_knuckle", "name": "Worldbreaker Knuckle", "baron_id": "baron_maestro", "bonus": { "atk": 14 } },
-    { "id": "glider_lance_tip", "name": "Glider Lance Tip", "baron_id": "proxima_midnight", "bonus": { "spd": 6 } },
-    { "id": "black_order_sigil", "name": "Black Order Sigil", "baron_id": "proxima_midnight", "bonus": { "crit": 4 } }
+    {
+      "id": "cradle_core",
+      "name": "Cradle Core",
+      "baron_id": "ultron_prime",
+      "bonus": {
+        "atk": 10
+      }
+    },
+    {
+      "id": "subroutine_shard",
+      "name": "Subroutine Shard",
+      "baron_id": "ultron_prime",
+      "bonus": {
+        "spd": 4
+      }
+    },
+    {
+      "id": "watoomb_fragment",
+      "name": "Staff of Watoomb Fragment",
+      "baron_id": "baron_mordo",
+      "bonus": {
+        "crit": 3
+      }
+    },
+    {
+      "id": "mirror_dimension_shard",
+      "name": "Mirror Dimension Shard",
+      "baron_id": "baron_mordo",
+      "bonus": {
+        "def": 12
+      }
+    },
+    {
+      "id": "gamma_heart",
+      "name": "Gamma Heart",
+      "baron_id": "baron_maestro",
+      "bonus": {
+        "hp": 150
+      }
+    },
+    {
+      "id": "worldbreaker_knuckle",
+      "name": "Worldbreaker Knuckle",
+      "baron_id": "baron_maestro",
+      "bonus": {
+        "atk": 14
+      }
+    },
+    {
+      "id": "glider_lance_tip",
+      "name": "Glider Lance Tip",
+      "baron_id": "proxima_midnight",
+      "bonus": {
+        "spd": 6
+      }
+    },
+    {
+      "id": "black_order_sigil",
+      "name": "Black Order Sigil",
+      "baron_id": "proxima_midnight",
+      "bonus": {
+        "crit": 4
+      }
+    }
   ],
   "gates": {
     "doomstadt": {
       "requires_all_barons_defeated": true,
-      "baron_ids": ["ultron_prime", "baron_mordo", "baron_maestro", "proxima_midnight"],
+      "baron_ids": [
+        "ultron_prime",
+        "baron_mordo",
+        "baron_maestro",
+        "proxima_midnight"
+      ],
       "locked_message": "Doomstadt is sealed until all four Barons fall."
     },
     "doom_phase_transition": {
@@ -425,9 +1008,21 @@
     }
   },
   "difficulty": [
-    { "id": "STANDARD", "multiplier": 1.0, "multiplier_pct": 100 },
-    { "id": "HEROIC", "multiplier": 1.25, "multiplier_pct": 125 },
-    { "id": "INCURSION", "multiplier": 1.6, "multiplier_pct": 160 }
+    {
+      "id": "STANDARD",
+      "multiplier": 1.0,
+      "multiplier_pct": 100
+    },
+    {
+      "id": "HEROIC",
+      "multiplier": 1.25,
+      "multiplier_pct": 125
+    },
+    {
+      "id": "INCURSION",
+      "multiplier": 1.6,
+      "multiplier_pct": 160
+    }
   ],
   "scoring": {
     "base_points": 8000,
@@ -435,6 +1030,114 @@
     "par_bonus": 1500,
     "no_damage_bonus": 2000,
     "assist_mult_pct": 75,
-    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 }
+    "rank_cutoffs": {
+      "S+": 20000,
+      "S": 15000,
+      "A": 11500,
+      "B": 8000,
+      "C": 0
+    }
+  },
+  "progression": {
+    "note": "Persistent progression. A player owns coins and one record per hero. A hero's level maps to the contract tier it fights at (level - 1), so levelling up is how a hero reaches a stronger tier. Every number here is an integer and every reward is derived from a finished fight, so the same fight always pays the same.",
+    "max_level": 4,
+    "starting_coins": 0,
+    "level_up_cost": [
+      400,
+      900,
+      1600
+    ],
+    "level_up_cost_note": "level_up_cost[i] is the coin cost of moving from level i+1 to level i+2. Its length is max_level - 1.",
+    "rewards": {
+      "coins_per_win": 150,
+      "coins_per_1000_score": 120,
+      "points_per_win": 100,
+      "points_per_dodge": 10,
+      "points_per_guard": 10,
+      "note": "A won fight pays coins_per_win plus coins_per_1000_score per whole 1000 score, and points_per_win plus points_per_dodge per dodge and points_per_guard per guard. A lost fight pays nothing: only a win is a result."
+    },
+    "tasks": [
+      {
+        "id": "iron_first_blood",
+        "hero_id": "iron_man_mk85",
+        "name": "First Blood",
+        "description": "Win a fight with Iron Man.",
+        "metric": "wins",
+        "goal": 1,
+        "reward_coins": 100,
+        "reward_points": 50
+      },
+      {
+        "id": "iron_dodger",
+        "hero_id": "iron_man_mk85",
+        "name": "Evasive",
+        "description": "Dodge 10 villain attacks with Iron Man.",
+        "metric": "dodges",
+        "goal": 10,
+        "reward_coins": 250,
+        "reward_points": 150
+      },
+      {
+        "id": "cap_bulwark",
+        "hero_id": "captain_america",
+        "name": "Bulwark",
+        "description": "Guard 10 attacks with Captain America.",
+        "metric": "guards",
+        "goal": 10,
+        "reward_coins": 250,
+        "reward_points": 150
+      },
+      {
+        "id": "cap_first_blood",
+        "hero_id": "captain_america",
+        "name": "First Blood",
+        "description": "Win a fight with Captain America.",
+        "metric": "wins",
+        "goal": 1,
+        "reward_coins": 100,
+        "reward_points": 50
+      },
+      {
+        "id": "thor_first_blood",
+        "hero_id": "thor_stormbreaker",
+        "name": "First Blood",
+        "description": "Win a fight with Thor.",
+        "metric": "wins",
+        "goal": 1,
+        "reward_coins": 100,
+        "reward_points": 50
+      },
+      {
+        "id": "thor_volley",
+        "hero_id": "thor_stormbreaker",
+        "name": "Storm Caller",
+        "description": "Land 25 abilities with Thor.",
+        "metric": "casts",
+        "goal": 25,
+        "reward_coins": 300,
+        "reward_points": 200
+      },
+      {
+        "id": "strange_first_blood",
+        "hero_id": "doctor_strange",
+        "name": "First Blood",
+        "description": "Win a fight with Doctor Strange.",
+        "metric": "wins",
+        "goal": 1,
+        "reward_coins": 100,
+        "reward_points": 50
+      },
+      {
+        "id": "strange_scholar",
+        "hero_id": "doctor_strange",
+        "name": "Scholar",
+        "description": "Land 25 abilities with Doctor Strange.",
+        "metric": "casts",
+        "goal": 25,
+        "reward_coins": 300,
+        "reward_points": 200
+      }
+    ],
+    "tasks_note": "Each task belongs to one hero and counts one metric from that hero's finished fights. A task pays once, when its count first reaches goal. metric is one of wins, dodges, guards, casts."
   }
 }

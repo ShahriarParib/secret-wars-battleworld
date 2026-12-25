@@ -49,6 +49,39 @@
   color: var(--color-text-muted);
 }
 
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 22rem;
+}
+
+.fieldLabel {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  font-size: var(--text-sm);
+}
+
+.input {
+  padding: var(--space-3);
+  background: var(--gutter);
+  color: var(--cream);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  font: inherit;
+  clip-path: var(--clip-panel-skew);
+}
+
+.error {
+  padding: var(--space-3);
+  background: var(--ultron-crimson);
+  color: var(--cream);
+  font-weight: 600;
+  box-shadow: var(--ink-shadow-sm);
+  max-width: 34rem;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -58,6 +91,26 @@
 .profile {
   font-size: var(--text-sm);
   color: var(--arc-cyan);
+}
+
+.recovery {
+  max-width: 34rem;
+  padding: var(--space-3);
+  background: var(--gutter);
+  border: var(--ink-border);
+  color: var(--color-text-muted);
+}
+
+.recovery summary {
+  cursor: pointer;
+  color: var(--arc-cyan);
+  font-weight: 600;
+}
+
+.recovery code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--cream);
 }
 
 .legal {

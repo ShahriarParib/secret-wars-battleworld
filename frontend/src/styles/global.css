@@ -140,10 +140,12 @@ button {
   min-height: 0;
 }
 
+/* The service-status panel sits below the sound toggle, so the two share the top-right
+   corner without overlapping. */
 .app-status {
   position: absolute;
   right: var(--space-5);
-  top: var(--space-4);
+  top: calc(var(--space-4) + 2.5rem);
   width: 13rem;
   font-size: var(--text-xs);
 }
@@ -182,7 +184,7 @@ button {
 .sound-toggle {
   position: absolute;
   right: var(--space-5);
-  bottom: var(--space-4);
+  top: var(--space-4);
   z-index: 2;
   padding: var(--space-1) var(--space-3);
   background: var(--panel-bg-raised);

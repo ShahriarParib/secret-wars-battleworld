@@ -64,17 +64,20 @@ def calc_damage(
     target_broken: bool,
     crit_mult_pct: int,
     break_mult_pct: int,
+    body_part_pct: int = 100,
 ) -> int:
     """Outgoing damage, minimum 1.
 
-    Steps, each flooring: base, crit multiplier, break multiplier, then
-    defense mitigation.
+    Steps, each flooring: base, crit multiplier, break multiplier, body part
+    multiplier, then defense mitigation. ``body_part_pct`` defaults to 100 so an
+    unaimed strike prices exactly as it did before aiming existed.
     """
     raw = atk * power_pct // 100
     if crit:
         raw = raw * crit_mult_pct // 100
     if target_broken:
         raw = raw * break_mult_pct // 100
+    raw = raw * body_part_pct // 100
     mitigated = raw * 100 // (100 + def_)
     return max(1, mitigated)
 

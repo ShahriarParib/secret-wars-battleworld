@@ -58,8 +58,12 @@ contract-check: ## Validate contracts/game_rules.v1.json against its schema
 	cd $(BACKEND) && uv run python ../scripts/contract_check.py
 
 parity: ## Regenerate parity vectors and fail on drift
-	cd $(BACKEND) && uv run python ../scripts/gen_parity_vectors.py
-	git diff --exit-code -- contracts/parity_vectors.json
+	@set -e; \
+	before="$$(sha256sum contracts/parity_vectors.json contracts/rt_parity_vectors.json)"; \
+	(cd $(BACKEND) && uv run python ../scripts/gen_parity_vectors.py); \
+	(cd $(BACKEND) && uv run python ../scripts/gen_rt_parity.py); \
+	after="$$(sha256sum contracts/parity_vectors.json contracts/rt_parity_vectors.json)"; \
+	test "$$before" = "$$after" || { echo "parity vectors drifted"; exit 1; }
 
 ## --- Build -----------------------------------------------------------------
 
