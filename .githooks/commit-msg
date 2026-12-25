@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Enforces Conventional Commits on the commit subject line.
+set -euo pipefail
+
+message_file="$1"
+subject="$(head -n 1 "$message_file")"
+
+# Git-generated merge commits are exempt from the type prefix.
+if [[ "$subject" =~ ^Merge\ (branch|pull\ request|remote-tracking\ branch)\  ]]; then
+  exit 0
+fi
+
+types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+pattern="^(${types})(\([a-z0-9._/-]+\))?!?: .+"
+
+if [[ ! "$subject" =~ $pattern ]]; then
+  echo "commit-msg: subject does not follow Conventional Commits." >&2
+  echo "commit-msg: expected '<type>(<optional scope>): <description>'" >&2
+  echo "commit-msg: allowed types: ${types//|/, }" >&2
+  echo "commit-msg: got: $subject" >&2
+  exit 1
+fi
+
+if (( ${#subject} > 100 )); then
+  echo "commit-msg: subject is ${#subject} characters; keep it at 100 or fewer." >&2
+  exit 1
+fi
+
+exit 0

@@ -1,0 +1,10 @@
+# Alembic revision files live here.
+#
+# The skeleton intentionally ships no revisions: there is no schema yet.
+# Create the first one with:
+#
+#   uv run alembic revision --autogenerate -m "add initial tables"
+#
+# Apply with:
+#
+#   uv run alembic upgrade head

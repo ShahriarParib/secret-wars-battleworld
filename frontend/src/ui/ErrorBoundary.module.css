@@ -1,0 +1,32 @@
+.boundary {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: var(--space-6);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 34rem;
+}
+
+.title {
+  font-size: var(--text-2xl);
+  color: var(--ultron-crimson);
+  text-shadow: var(--ink-shadow-sm);
+}
+
+.message {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}

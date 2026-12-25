@@ -1,0 +1,1053 @@
+/**
+ * Typed view of `contracts/game_rules.v1.json`.
+ *
+ * The contract is the single source of truth for balance, timing, gauges and scoring
+ * (`puku.md` §3). Nothing in this module holds a gameplay number: every value is read from
+ * the contract at load time, so editing the contract is the only way to change balance.
+ *
+ * The loader does not trust its input. `parseRules` validates the shapes the engine relies
+ * on and throws on anything unexpected, so a malformed contract fails loudly at startup
+ * instead of producing NaN damage deep inside a fight.
+ */
+
+import contractJson from '../../../contracts/game_rules.v1.json';
+
+export type AbilitySlot = 'basic' | 'skill' | 'ult';
+export const ABILITY_SLOTS: readonly AbilitySlot[] = ['basic', 'skill', 'ult'];
+
+export type TargetKind = 'single' | 'all';
+
+export type Rank = 'S+' | 'S' | 'A' | 'B' | 'C';
+export const RANKS: readonly Rank[] = ['S+', 'S', 'A', 'B', 'C'];
+
+export interface TierStats {
+  readonly tier: number;
+  readonly hp: number;
+  readonly atk: number;
+  readonly def: number;
+  readonly spd: number;
+  readonly crit: number;
+}
+
+export interface Ability {
+  readonly id: string;
+  readonly name: string;
+  readonly power_pct: number;
+  readonly cooldown_turns: number;
+  readonly energy_cost: number;
+  readonly energy_gain: number;
+  readonly break_pips: number;
+  readonly target: TargetKind;
+  readonly shield_hp?: number;
+  readonly heal_hp?: number;
+}
+
+export interface Kit {
+  readonly basic: Ability;
+  readonly skill: Ability;
+  readonly ult: Ability;
+}
+
+export interface Perk {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly crit_bonus_vs_broken?: number;
+  readonly reflect_pct?: number;
+  readonly reflect_cap?: number;
+  readonly extra_break_pips?: number;
+  readonly heal_break_guard_pips?: number;
+}
+
+export interface Hero {
+  readonly id: string;
+  readonly name: string;
+  readonly title: string;
+  readonly tags: readonly string[];
+  readonly tiers: readonly TierStats[];
+  readonly kit: Kit;
+  readonly s_rank_perk: Perk;
+}
+
+export interface Synergy {
+  readonly id: string;
+  readonly name: string;
+  readonly alt_name?: string;
+  readonly heroes: readonly string[];
+  readonly description: string;
+  /** Absent on a synergy that only grants a ward. */
+  readonly power_pct?: number;
+  /** Absent on a synergy that only grants a ward. */
+  readonly break_pips?: number;
+  readonly shield_hp?: number;
+  readonly reflect_pct?: number;
+  readonly reflect_cap?: number;
+  readonly energy_cost: number;
+  readonly cooldown_turns: number;
+}
+
+export interface RankCutoffs {
+  readonly 'S+': number;
+  readonly S: number;
+  readonly A: number;
+  readonly B: number;
+  readonly C: number;
+}
+
+/**
+ * Rank cutoffs for a hero trial. Trials do not award `S+`, so that key is absent and is
+ * treated as unreachable.
+ */
+export interface TrialRankCutoffs {
+  readonly S: number;
+  readonly A: number;
+  readonly B: number;
+  readonly C: number;
+}
+
+/**
+ * Tuning for the Arc Calibration mini-game.
+ *
+ * Angles are whole degrees, durations milliseconds and shares percentages, all as
+ * integers so the contract stays the only place a balance number lives.
+ */
+export interface ArcCalibration {
+  readonly duration_ms: number;
+  readonly arcs: number;
+  readonly rearm_ms: number;
+  readonly base_spin_deg_per_s: number;
+  readonly spin_gain_deg_per_s: number;
+  readonly max_spin_deg_per_s: number;
+  readonly sweet_spot_deg: number;
+  readonly perfect_fraction_pct: number;
+  readonly overdrive_streak: number;
+  readonly overdrive_sweet_spot_deg: number;
+  readonly overdrive_mult_pct: number;
+  readonly heat_per_miss_pct: number;
+  readonly heat_cool_per_hit_pct: number;
+  readonly heat_max_pct: number;
+  readonly vent_ms: number;
+  readonly points_per_perfect: number;
+  readonly points_per_good: number;
+  readonly streak_bonus_points: number;
+}
+
+export interface Trial {
+  readonly id: string;
+  readonly name: string;
+  readonly hero_id: string;
+  readonly par_turns: number;
+  readonly min_clear_ms: number;
+  readonly rank_cutoffs: TrialRankCutoffs;
+  /** Present only on the trial that ships the Arc Calibration mini-game. */
+  readonly arc?: ArcCalibration;
+}
+
+export interface VillainMove {
+  readonly id: string;
+  readonly name: string;
+  readonly power_pct: number;
+  readonly target: TargetKind;
+  readonly unblockable?: boolean;
+  readonly description?: string;
+}
+
+export interface CombatantStats {
+  readonly hp: number;
+  readonly atk: number;
+  readonly def: number;
+  readonly spd: number;
+  readonly crit: number;
+  readonly break_pips: number;
+  readonly weaknesses: readonly string[];
+}
+
+export interface Baron extends CombatantStats {
+  readonly id: string;
+  readonly name: string;
+  readonly baron: true;
+  readonly score_value: number;
+  readonly par_turns: number;
+  readonly relics: readonly string[];
+}
+
+export interface DoomPhase extends CombatantStats {
+  readonly id: number;
+  readonly name: string;
+  readonly moves: readonly VillainMove[];
+}
+
+export interface Doom {
+  readonly id: string;
+  readonly name: string;
+  readonly baron: false;
+  readonly hp: number;
+  readonly score_value: number;
+  readonly par_turns: number;
+  readonly phases: readonly DoomPhase[];
+}
+
+export type Villain = Baron | Doom;
+
+export interface Relic {
+  readonly id: string;
+  readonly name: string;
+  readonly baron_id: string;
+  readonly bonus: Readonly<Partial<Record<'hp' | 'atk' | 'def' | 'spd' | 'crit', number>>>;
+}
+
+export interface Difficulty {
+  readonly id: string;
+  readonly multiplier: number;
+  readonly multiplier_pct: number;
+}
+
+export interface Scoring {
+  readonly base_points: number;
+  readonly points_per_turn_saved: number;
+  readonly par_bonus: number;
+  readonly no_damage_bonus: number;
+  readonly assist_mult_pct: number;
+  readonly rank_cutoffs: RankCutoffs;
+}
+
+export interface Constants {
+  readonly crit_mult_pct: number;
+  readonly break_mult_pct: number;
+  readonly assist_mult_pct: number;
+}
+
+export interface TurnQueueRules {
+  readonly ctb_threshold: number;
+  readonly note: string;
+}
+
+export interface ArmorBreakRules {
+  readonly stagger_turns: number;
+  readonly pips_reset_on_break: boolean;
+  readonly delay_collapse_on_break: number;
+  readonly note: string;
+}
+
+export interface VillainAttackRules {
+  readonly baron_power_pct: number;
+  readonly baron_target: TargetKind;
+  readonly note: string;
+}
+
+export interface RageRules {
+  readonly min: number;
+  readonly max: number;
+  readonly gain_per_hit: number;
+  readonly gain_per_ally_down: number;
+  readonly note: string;
+}
+
+export interface OverloadRules {
+  readonly power_pct: number;
+  readonly turns: number;
+  readonly resets_rage: boolean;
+  readonly note: string;
+}
+
+export interface SynergyGaugeRules {
+  readonly min: number;
+  readonly max: number;
+  readonly gain_by_slot: Readonly<Record<AbilitySlot, number>>;
+  readonly note: string;
+}
+
+export interface TeamUpRules {
+  readonly requires_full_gauge: boolean;
+  readonly gauge_cost: number;
+  readonly free_interrupt: boolean;
+  readonly note: string;
+}
+
+export interface BeyonderCollapseRules {
+  readonly move_id: string;
+  readonly countdown_turns: number;
+  readonly note: string;
+}
+
+export interface CombatRules {
+  readonly turn_queue: TurnQueueRules;
+  readonly armor_break: ArmorBreakRules;
+  readonly villain_attack: VillainAttackRules;
+  readonly rage: RageRules;
+  readonly overload: OverloadRules;
+  readonly synergy: SynergyGaugeRules;
+  readonly team_up: TeamUpRules;
+  readonly beyonder_collapse: BeyonderCollapseRules;
+}
+
+/** How long the stage's attack ring takes to close, and the windows it grades. */
+export interface CombatRingRules {
+  readonly shrink_ms: number;
+  readonly perfect_window_ms: number;
+  readonly good_window_ms: number;
+}
+
+/** The parry telegraph and the window in which a parry lands. */
+export interface ParryRules {
+  readonly telegraph_ms: number;
+  readonly window_ms: number;
+  readonly perfect_window_ms: number;
+}
+
+/** Hitstop, shake and floating-text lifetimes. */
+export interface FeedbackRules {
+  readonly hitstop_ms: number;
+  readonly hitstop_crit_ms: number;
+  readonly shake_px: number;
+  readonly shake_decay_ms: number;
+  readonly number_rise_ms: number;
+  readonly onomatopoeia_ms: number;
+}
+
+/** How long the stage spends animating each kind of turn. */
+export interface StageRules {
+  readonly hero_strike_ms: number;
+  readonly villain_strike_ms: number;
+  readonly turn_gap_ms: number;
+}
+
+/**
+ * Presentation timing. None of it feeds the engine's arithmetic: a turn resolves from
+ * the combat rules alone, and these values only decide how the result is staged.
+ */
+export interface TimingRules {
+  readonly combat_ring: CombatRingRules;
+  readonly parry: ParryRules;
+  readonly feedback: FeedbackRules;
+  readonly stage: StageRules;
+}
+
+export interface DoomstadtGate {
+  readonly requires_all_barons_defeated: boolean;
+  readonly baron_ids: readonly string[];
+  readonly locked_message: string;
+}
+
+export interface DoomPhaseTransitionGate {
+  readonly trigger: string;
+  readonly transition_ms: number;
+  readonly invulnerable_during_transition: boolean;
+}
+
+export interface Gates {
+  readonly doomstadt: DoomstadtGate;
+  readonly doom_phase_transition: DoomPhaseTransitionGate;
+}
+
+export interface GameInfo {
+  readonly title: string;
+  readonly tick_rate_hz: number;
+  readonly max_heroes_per_run: number;
+  readonly energy_max: number;
+  readonly energy_start: number;
+}
+
+export interface GameRules {
+  readonly contract_version: string;
+  readonly game: GameInfo;
+  readonly formulas: Readonly<Record<string, string>>;
+  readonly constants: Constants;
+  readonly combat: CombatRules;
+  readonly timing: TimingRules;
+  readonly heroes: readonly Hero[];
+  readonly synergies: readonly Synergy[];
+  readonly trials: readonly Trial[];
+  readonly villains: readonly Villain[];
+  readonly relics: readonly Relic[];
+  readonly gates: Gates;
+  readonly difficulty: readonly Difficulty[];
+  readonly scoring: Scoring;
+}
+
+/** Thrown when a contract does not have the shape the engine depends on. */
+export class RulesContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RulesContractError';
+  }
+}
+
+function fail(path: string, expected: string): never {
+  throw new RulesContractError(`${path}: expected ${expected}`);
+}
+
+function record(value: unknown, path: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    fail(path, 'an object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function array(value: unknown, path: string): unknown[] {
+  if (!Array.isArray(value)) {
+    fail(path, 'an array');
+  }
+  return value;
+}
+
+function str(value: unknown, path: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    fail(path, 'a non-empty string');
+  }
+  return value;
+}
+
+function int(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    fail(path, 'an integer');
+  }
+  return value;
+}
+
+function bool(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    fail(path, 'a boolean');
+  }
+  return value;
+}
+
+function strArray(value: unknown, path: string): string[] {
+  return array(value, path).map((entry, index) => str(entry, `${path}[${index}]`));
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
+  const text = str(value, path);
+  if (!(allowed as readonly string[]).includes(text)) {
+    fail(path, `one of ${allowed.join(', ')}`);
+  }
+  return text as T;
+}
+
+function parseAbility(raw: unknown, path: string): Ability {
+  const source = record(raw, path);
+  const ability: Ability = {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    power_pct: int(source['power_pct'], `${path}.power_pct`),
+    cooldown_turns: int(source['cooldown_turns'], `${path}.cooldown_turns`),
+    energy_cost: int(source['energy_cost'], `${path}.energy_cost`),
+    energy_gain: int(source['energy_gain'], `${path}.energy_gain`),
+    break_pips: int(source['break_pips'], `${path}.break_pips`),
+    target: oneOf(source['target'], ['single', 'all'] as const, `${path}.target`),
+    ...(source['shield_hp'] === undefined
+      ? {}
+      : { shield_hp: int(source['shield_hp'], `${path}.shield_hp`) }),
+    ...(source['heal_hp'] === undefined ? {} : { heal_hp: int(source['heal_hp'], `${path}.heal_hp`) }),
+  };
+  return ability;
+}
+
+function parseKit(raw: unknown, path: string): Kit {
+  const source = record(raw, path);
+  return {
+    basic: parseAbility(source['basic'], `${path}.basic`),
+    skill: parseAbility(source['skill'], `${path}.skill`),
+    ult: parseAbility(source['ult'], `${path}.ult`),
+  };
+}
+
+function parsePerk(raw: unknown, path: string): Perk {
+  const source = record(raw, path);
+  const numeric = ['crit_bonus_vs_broken', 'reflect_pct', 'reflect_cap', 'extra_break_pips', 'heal_break_guard_pips'] as const;
+  const perk: Record<string, unknown> = {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    description: str(source['description'], `${path}.description`),
+  };
+  for (const key of numeric) {
+    if (source[key] !== undefined) {
+      perk[key] = int(source[key], `${path}.${key}`);
+    }
+  }
+  return perk as unknown as Perk;
+}
+
+function parseTiers(raw: unknown, path: string): TierStats[] {
+  const tiers = array(raw, path).map((entry, index) => {
+    const source = record(entry, `${path}[${index}]`);
+    return {
+      tier: int(source['tier'], `${path}[${index}].tier`),
+      hp: int(source['hp'], `${path}[${index}].hp`),
+      atk: int(source['atk'], `${path}[${index}].atk`),
+      def: int(source['def'], `${path}[${index}].def`),
+      spd: int(source['spd'], `${path}[${index}].spd`),
+      crit: int(source['crit'], `${path}[${index}].crit`),
+    } satisfies TierStats;
+  });
+
+  const expected = [0, 1, 2, 3];
+  if (tiers.map((tier) => tier.tier).join(',') !== expected.join(',')) {
+    fail(path, 'tiers 0,1,2,3 in ascending order');
+  }
+  return tiers;
+}
+
+function parseHero(raw: unknown, path: string): Hero {
+  const source = record(raw, path);
+  return {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    title: str(source['title'], `${path}.title`),
+    tags: strArray(source['tags'], `${path}.tags`),
+    tiers: parseTiers(source['tiers'], `${path}.tiers`),
+    kit: parseKit(source['kit'], `${path}.kit`),
+    s_rank_perk: parsePerk(source['s_rank_perk'], `${path}.s_rank_perk`),
+  };
+}
+
+function parseSynergy(raw: unknown, path: string): Synergy {
+  const source = record(raw, path);
+  const synergy: Record<string, unknown> = {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    heroes: strArray(source['heroes'], `${path}.heroes`),
+    description: str(source['description'], `${path}.description`),
+    energy_cost: int(source['energy_cost'], `${path}.energy_cost`),
+    cooldown_turns: int(source['cooldown_turns'], `${path}.cooldown_turns`),
+  };
+  if (source['alt_name'] !== undefined) {
+    synergy['alt_name'] = str(source['alt_name'], `${path}.alt_name`);
+  }
+  for (const key of ['power_pct', 'break_pips', 'shield_hp', 'reflect_pct', 'reflect_cap'] as const) {
+    if (source[key] !== undefined) {
+      synergy[key] = int(source[key], `${path}.${key}`);
+    }
+  }
+  return synergy as unknown as Synergy;
+}
+
+function parseCutoffs(raw: unknown, path: string): RankCutoffs {
+  const source = record(raw, path);
+  return {
+    'S+': int(source['S+'], `${path}.S+`),
+    S: int(source['S'], `${path}.S`),
+    A: int(source['A'], `${path}.A`),
+    B: int(source['B'], `${path}.B`),
+    C: int(source['C'], `${path}.C`),
+  };
+}
+
+function parseTrialCutoffs(raw: unknown, path: string): TrialRankCutoffs {
+  const source = record(raw, path);
+  if (source['S+'] !== undefined) {
+    fail(`${path}.S+`, 'no trial rank above S');
+  }
+  return {
+    S: int(source['S'], `${path}.S`),
+    A: int(source['A'], `${path}.A`),
+    B: int(source['B'], `${path}.B`),
+    C: int(source['C'], `${path}.C`),
+  };
+}
+
+function parseArcCalibration(raw: unknown, path: string): ArcCalibration {
+  const source = record(raw, path);
+  return {
+    duration_ms: int(source['duration_ms'], `${path}.duration_ms`),
+    arcs: int(source['arcs'], `${path}.arcs`),
+    rearm_ms: int(source['rearm_ms'], `${path}.rearm_ms`),
+    base_spin_deg_per_s: int(source['base_spin_deg_per_s'], `${path}.base_spin_deg_per_s`),
+    spin_gain_deg_per_s: int(source['spin_gain_deg_per_s'], `${path}.spin_gain_deg_per_s`),
+    max_spin_deg_per_s: int(source['max_spin_deg_per_s'], `${path}.max_spin_deg_per_s`),
+    sweet_spot_deg: int(source['sweet_spot_deg'], `${path}.sweet_spot_deg`),
+    perfect_fraction_pct: int(source['perfect_fraction_pct'], `${path}.perfect_fraction_pct`),
+    overdrive_streak: int(source['overdrive_streak'], `${path}.overdrive_streak`),
+    overdrive_sweet_spot_deg: int(
+      source['overdrive_sweet_spot_deg'],
+      `${path}.overdrive_sweet_spot_deg`,
+    ),
+    overdrive_mult_pct: int(source['overdrive_mult_pct'], `${path}.overdrive_mult_pct`),
+    heat_per_miss_pct: int(source['heat_per_miss_pct'], `${path}.heat_per_miss_pct`),
+    heat_cool_per_hit_pct: int(source['heat_cool_per_hit_pct'], `${path}.heat_cool_per_hit_pct`),
+    heat_max_pct: int(source['heat_max_pct'], `${path}.heat_max_pct`),
+    vent_ms: int(source['vent_ms'], `${path}.vent_ms`),
+    points_per_perfect: int(source['points_per_perfect'], `${path}.points_per_perfect`),
+    points_per_good: int(source['points_per_good'], `${path}.points_per_good`),
+    streak_bonus_points: int(source['streak_bonus_points'], `${path}.streak_bonus_points`),
+  };
+}
+
+function parseTrial(raw: unknown, path: string): Trial {
+  const source = record(raw, path);
+  const trial: Trial = {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    hero_id: str(source['hero_id'], `${path}.hero_id`),
+    par_turns: int(source['par_turns'], `${path}.par_turns`),
+    min_clear_ms: int(source['min_clear_ms'], `${path}.min_clear_ms`),
+    rank_cutoffs: parseTrialCutoffs(source['rank_cutoffs'], `${path}.rank_cutoffs`),
+  };
+  if (source['arc'] === undefined) {
+    return trial;
+  }
+  return { ...trial, arc: parseArcCalibration(source['arc'], `${path}.arc`) };
+}
+
+function parseTiming(raw: unknown, path: string): TimingRules {
+  const source = record(raw, path);
+  const ring = record(source['combat_ring'], `${path}.combat_ring`);
+  const parry = record(source['parry'], `${path}.parry`);
+  const feedback = record(source['feedback'], `${path}.feedback`);
+  const stage = record(source['stage'], `${path}.stage`);
+  return {
+    combat_ring: {
+      shrink_ms: int(ring['shrink_ms'], `${path}.combat_ring.shrink_ms`),
+      perfect_window_ms: int(ring['perfect_window_ms'], `${path}.combat_ring.perfect_window_ms`),
+      good_window_ms: int(ring['good_window_ms'], `${path}.combat_ring.good_window_ms`),
+    },
+    parry: {
+      telegraph_ms: int(parry['telegraph_ms'], `${path}.parry.telegraph_ms`),
+      window_ms: int(parry['window_ms'], `${path}.parry.window_ms`),
+      perfect_window_ms: int(parry['perfect_window_ms'], `${path}.parry.perfect_window_ms`),
+    },
+    feedback: {
+      hitstop_ms: int(feedback['hitstop_ms'], `${path}.feedback.hitstop_ms`),
+      hitstop_crit_ms: int(feedback['hitstop_crit_ms'], `${path}.feedback.hitstop_crit_ms`),
+      shake_px: int(feedback['shake_px'], `${path}.feedback.shake_px`),
+      shake_decay_ms: int(feedback['shake_decay_ms'], `${path}.feedback.shake_decay_ms`),
+      number_rise_ms: int(feedback['number_rise_ms'], `${path}.feedback.number_rise_ms`),
+      onomatopoeia_ms: int(feedback['onomatopoeia_ms'], `${path}.feedback.onomatopoeia_ms`),
+    },
+    stage: {
+      hero_strike_ms: int(stage['hero_strike_ms'], `${path}.stage.hero_strike_ms`),
+      villain_strike_ms: int(stage['villain_strike_ms'], `${path}.stage.villain_strike_ms`),
+      turn_gap_ms: int(stage['turn_gap_ms'], `${path}.stage.turn_gap_ms`),
+    },
+  };
+}
+
+function parseCombatantStats(source: Record<string, unknown>, path: string): CombatantStats {
+  return {
+    hp: int(source['hp'], `${path}.hp`),
+    atk: int(source['atk'], `${path}.atk`),
+    def: int(source['def'], `${path}.def`),
+    spd: int(source['spd'], `${path}.spd`),
+    crit: int(source['crit'], `${path}.crit`),
+    break_pips: int(source['break_pips'], `${path}.break_pips`),
+    weaknesses: strArray(source['weaknesses'], `${path}.weaknesses`),
+  };
+}
+
+function parseMove(raw: unknown, path: string): VillainMove {
+  const source = record(raw, path);
+  const move: Record<string, unknown> = {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    power_pct: int(source['power_pct'], `${path}.power_pct`),
+    target: oneOf(source['target'], ['single', 'all'] as const, `${path}.target`),
+  };
+  if (source['unblockable'] !== undefined) {
+    move['unblockable'] = bool(source['unblockable'], `${path}.unblockable`);
+  }
+  if (source['description'] !== undefined) {
+    move['description'] = str(source['description'], `${path}.description`);
+  }
+  return move as unknown as VillainMove;
+}
+
+function parseVillain(raw: unknown, path: string): Villain {
+  const source = record(raw, path);
+  const isBaron = bool(source['baron'], `${path}.baron`);
+  const id = str(source['id'], `${path}.id`);
+  const name = str(source['name'], `${path}.name`);
+  const scoreValue = int(source['score_value'], `${path}.score_value`);
+  const parTurns = int(source['par_turns'], `${path}.par_turns`);
+
+  if (isBaron) {
+    return {
+      ...parseCombatantStats(source, path),
+      id,
+      name,
+      baron: true,
+      score_value: scoreValue,
+      par_turns: parTurns,
+      relics: strArray(source['relics'], `${path}.relics`),
+    };
+  }
+
+  const phases = array(source['phases'], `${path}.phases`).map((entry, index) => {
+    const phase = record(entry, `${path}.phases[${index}]`);
+    return {
+      ...parseCombatantStats(phase, `${path}.phases[${index}]`),
+      id: int(phase['id'], `${path}.phases[${index}].id`),
+      name: str(phase['name'], `${path}.phases[${index}].name`),
+      moves: array(phase['moves'], `${path}.phases[${index}].moves`).map((move, moveIndex) =>
+        parseMove(move, `${path}.phases[${index}].moves[${moveIndex}]`),
+      ),
+    } satisfies DoomPhase;
+  });
+
+  if (phases.length !== 3) {
+    fail(`${path}.phases`, 'exactly 3 phases');
+  }
+  if (phases.reduce((total, phase) => total + phase.hp, 0) !== int(source['hp'], `${path}.hp`)) {
+    fail(`${path}.hp`, 'the sum of its phase hp');
+  }
+
+  return {
+    id,
+    name,
+    baron: false,
+    hp: int(source['hp'], `${path}.hp`),
+    score_value: scoreValue,
+    par_turns: parTurns,
+    phases,
+  };
+}
+
+function parseRelic(raw: unknown, path: string): Relic {
+  const source = record(raw, path);
+  const bonusSource = record(source['bonus'], `${path}.bonus`);
+  const bonus: Record<string, number> = {};
+  for (const key of ['hp', 'atk', 'def', 'spd', 'crit'] as const) {
+    if (bonusSource[key] !== undefined) {
+      bonus[key] = int(bonusSource[key], `${path}.bonus.${key}`);
+    }
+  }
+  return {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    baron_id: str(source['baron_id'], `${path}.baron_id`),
+    bonus,
+  };
+}
+
+function parseNote(source: Record<string, unknown>, path: string): string {
+  return str(source['note'], `${path}.note`);
+}
+
+function parseCombat(raw: unknown, path: string): CombatRules {
+  const source = record(raw, path);
+
+  const turnQueue = record(source['turn_queue'], `${path}.turn_queue`);
+  const armorBreak = record(source['armor_break'], `${path}.armor_break`);
+  const villainAttack = record(source['villain_attack'], `${path}.villain_attack`);
+  const rage = record(source['rage'], `${path}.rage`);
+  const overload = record(source['overload'], `${path}.overload`);
+  const synergy = record(source['synergy'], `${path}.synergy`);
+  const teamUp = record(source['team_up'], `${path}.team_up`);
+  const collapse = record(source['beyonder_collapse'], `${path}.beyonder_collapse`);
+  const gainBySlot = record(synergy['gain_by_slot'], `${path}.synergy.gain_by_slot`);
+
+  return {
+    turn_queue: {
+      ctb_threshold: int(turnQueue['ctb_threshold'], `${path}.turn_queue.ctb_threshold`),
+      note: parseNote(turnQueue, `${path}.turn_queue`),
+    },
+    armor_break: {
+      stagger_turns: int(armorBreak['stagger_turns'], `${path}.armor_break.stagger_turns`),
+      pips_reset_on_break: bool(
+        armorBreak['pips_reset_on_break'],
+        `${path}.armor_break.pips_reset_on_break`,
+      ),
+      delay_collapse_on_break: int(
+        armorBreak['delay_collapse_on_break'],
+        `${path}.armor_break.delay_collapse_on_break`,
+      ),
+      note: parseNote(armorBreak, `${path}.armor_break`),
+    },
+    villain_attack: {
+      baron_power_pct: int(villainAttack['baron_power_pct'], `${path}.villain_attack.baron_power_pct`),
+      baron_target: oneOf(
+        villainAttack['baron_target'],
+        ['single', 'all'] as const,
+        `${path}.villain_attack.baron_target`,
+      ),
+      note: parseNote(villainAttack, `${path}.villain_attack`),
+    },
+    rage: {
+      min: int(rage['min'], `${path}.rage.min`),
+      max: int(rage['max'], `${path}.rage.max`),
+      gain_per_hit: int(rage['gain_per_hit'], `${path}.rage.gain_per_hit`),
+      gain_per_ally_down: int(rage['gain_per_ally_down'], `${path}.rage.gain_per_ally_down`),
+      note: parseNote(rage, `${path}.rage`),
+    },
+    overload: {
+      power_pct: int(overload['power_pct'], `${path}.overload.power_pct`),
+      turns: int(overload['turns'], `${path}.overload.turns`),
+      resets_rage: bool(overload['resets_rage'], `${path}.overload.resets_rage`),
+      note: parseNote(overload, `${path}.overload`),
+    },
+    synergy: {
+      min: int(synergy['min'], `${path}.synergy.min`),
+      max: int(synergy['max'], `${path}.synergy.max`),
+      gain_by_slot: {
+        basic: int(gainBySlot['basic'], `${path}.synergy.gain_by_slot.basic`),
+        skill: int(gainBySlot['skill'], `${path}.synergy.gain_by_slot.skill`),
+        ult: int(gainBySlot['ult'], `${path}.synergy.gain_by_slot.ult`),
+      },
+      note: parseNote(synergy, `${path}.synergy`),
+    },
+    team_up: {
+      requires_full_gauge: bool(teamUp['requires_full_gauge'], `${path}.team_up.requires_full_gauge`),
+      gauge_cost: int(teamUp['gauge_cost'], `${path}.team_up.gauge_cost`),
+      free_interrupt: bool(teamUp['free_interrupt'], `${path}.team_up.free_interrupt`),
+      note: parseNote(teamUp, `${path}.team_up`),
+    },
+    beyonder_collapse: {
+      move_id: str(collapse['move_id'], `${path}.beyonder_collapse.move_id`),
+      countdown_turns: int(collapse['countdown_turns'], `${path}.beyonder_collapse.countdown_turns`),
+      note: parseNote(collapse, `${path}.beyonder_collapse`),
+    },
+  };
+}
+
+function parseScoring(raw: unknown, path: string): Scoring {
+  const source = record(raw, path);
+  return {
+    base_points: int(source['base_points'], `${path}.base_points`),
+    points_per_turn_saved: int(source['points_per_turn_saved'], `${path}.points_per_turn_saved`),
+    par_bonus: int(source['par_bonus'], `${path}.par_bonus`),
+    no_damage_bonus: int(source['no_damage_bonus'], `${path}.no_damage_bonus`),
+    assist_mult_pct: int(source['assist_mult_pct'], `${path}.assist_mult_pct`),
+    rank_cutoffs: parseCutoffs(source['rank_cutoffs'], `${path}.rank_cutoffs`),
+  };
+}
+
+function parseDifficulty(raw: unknown, path: string): Difficulty {
+  const source = record(raw, path);
+  const multiplier = source['multiplier'];
+  if (typeof multiplier !== 'number' || multiplier <= 0) {
+    fail(`${path}.multiplier`, 'a positive number');
+  }
+  return {
+    id: oneOf(source['id'], ['STANDARD', 'HEROIC', 'INCURSION'] as const, `${path}.id`),
+    multiplier,
+    multiplier_pct: int(source['multiplier_pct'], `${path}.multiplier_pct`),
+  };
+}
+
+function parseGates(raw: unknown, path: string): Gates {
+  const source = record(raw, path);
+  const doomstadt = record(source['doomstadt'], `${path}.doomstadt`);
+  const transition = record(source['doom_phase_transition'], `${path}.doom_phase_transition`);
+  return {
+    doomstadt: {
+      requires_all_barons_defeated: bool(
+        doomstadt['requires_all_barons_defeated'],
+        `${path}.doomstadt.requires_all_barons_defeated`,
+      ),
+      baron_ids: strArray(doomstadt['baron_ids'], `${path}.doomstadt.baron_ids`),
+      locked_message: str(doomstadt['locked_message'], `${path}.doomstadt.locked_message`),
+    },
+    doom_phase_transition: {
+      trigger: str(transition['trigger'], `${path}.doom_phase_transition.trigger`),
+      transition_ms: int(transition['transition_ms'], `${path}.doom_phase_transition.transition_ms`),
+      invulnerable_during_transition: bool(
+        transition['invulnerable_during_transition'],
+        `${path}.doom_phase_transition.invulnerable_during_transition`,
+      ),
+    },
+  };
+}
+
+function parseConstants(raw: unknown, path: string): Constants {
+  const source = record(raw, path);
+  return {
+    crit_mult_pct: int(source['crit_mult_pct'], `${path}.crit_mult_pct`),
+    break_mult_pct: int(source['break_mult_pct'], `${path}.break_mult_pct`),
+    assist_mult_pct: int(source['assist_mult_pct'], `${path}.assist_mult_pct`),
+  };
+}
+
+function parseGameInfo(raw: unknown, path: string): GameInfo {
+  const source = record(raw, path);
+  return {
+    title: str(source['title'], `${path}.title`),
+    tick_rate_hz: int(source['tick_rate_hz'], `${path}.tick_rate_hz`),
+    max_heroes_per_run: int(source['max_heroes_per_run'], `${path}.max_heroes_per_run`),
+    energy_max: int(source['energy_max'], `${path}.energy_max`),
+    energy_start: int(source['energy_start'], `${path}.energy_start`),
+  };
+}
+
+function parseFormulas(raw: unknown, path: string): Record<string, string> {
+  const source = record(raw, path);
+  const formulas: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    formulas[key] = str(value, `${path}.${key}`);
+  }
+  return formulas;
+}
+
+/**
+ * Validate an already-parsed contract and return a typed view.
+ *
+ * @throws {RulesContractError} when any field the engine reads is missing or mistyped.
+ */
+export function parseRules(raw: unknown): GameRules {
+  const source = record(raw, 'rules');
+
+  const rules: GameRules = {
+    contract_version: str(source['contract_version'], 'rules.contract_version'),
+    game: parseGameInfo(source['game'], 'rules.game'),
+    formulas: parseFormulas(source['formulas'], 'rules.formulas'),
+    constants: parseConstants(source['constants'], 'rules.constants'),
+    combat: parseCombat(source['combat'], 'rules.combat'),
+    timing: parseTiming(source['timing'], 'rules.timing'),
+    heroes: array(source['heroes'], 'rules.heroes').map((hero, index) =>
+      parseHero(hero, `rules.heroes[${index}]`),
+    ),
+    synergies: array(source['synergies'], 'rules.synergies').map((synergy, index) =>
+      parseSynergy(synergy, `rules.synergies[${index}]`),
+    ),
+    trials: array(source['trials'], 'rules.trials').map((trial, index) =>
+      parseTrial(trial, `rules.trials[${index}]`),
+    ),
+    villains: array(source['villains'], 'rules.villains').map((villain, index) =>
+      parseVillain(villain, `rules.villains[${index}]`),
+    ),
+    relics: array(source['relics'], 'rules.relics').map((relic, index) =>
+      parseRelic(relic, `rules.relics[${index}]`),
+    ),
+    gates: parseGates(source['gates'], 'rules.gates'),
+    difficulty: array(source['difficulty'], 'rules.difficulty').map((difficulty, index) =>
+      parseDifficulty(difficulty, `rules.difficulty[${index}]`),
+    ),
+    scoring: parseScoring(source['scoring'], 'rules.scoring'),
+  };
+
+  assertCrossReferences(rules);
+  return rules;
+}
+
+/**
+ * Validate the relationships the engine assumes between sections.
+ *
+ * These are the invariants that would otherwise surface as a wrong fight rather than a
+ * load failure: a gate naming a baron that does not exist, a Doom move referenced by the
+ * collapse countdown, a synergy naming a hero that is not in the roster.
+ */
+function assertCrossReferences(rules: GameRules): void {
+  const heroIds = new Set(rules.heroes.map((hero) => hero.id));
+  const baronIds = new Set(rules.villains.filter((v) => v.baron).map((v) => v.id));
+
+  for (const baronId of rules.gates.doomstadt.baron_ids) {
+    if (!baronIds.has(baronId)) {
+      throw new RulesContractError(`rules.gates.doomstadt.baron_ids: unknown baron ${baronId}`);
+    }
+  }
+
+  for (const synergy of rules.synergies) {
+    for (const heroId of synergy.heroes) {
+      if (!heroIds.has(heroId)) {
+        throw new RulesContractError(`rules.synergies.${synergy.id}: unknown hero ${heroId}`);
+      }
+    }
+  }
+
+  for (const trial of rules.trials) {
+    if (!heroIds.has(trial.hero_id)) {
+      throw new RulesContractError(`rules.trials.${trial.id}: unknown hero ${trial.hero_id}`);
+    }
+  }
+
+  for (const relic of rules.relics) {
+    if (!baronIds.has(relic.baron_id)) {
+      throw new RulesContractError(`rules.relics.${relic.id}: unknown baron ${relic.baron_id}`);
+    }
+  }
+
+  const doom = rules.villains.find((villain) => !villain.baron);
+  if (doom === undefined) {
+    throw new RulesContractError('rules.villains: expected a non-baron boss');
+  }
+  const finalPhase = doom.phases[doom.phases.length - 1];
+  const collapseId = rules.combat.beyonder_collapse.move_id;
+  if (finalPhase === undefined || !finalPhase.moves.some((move) => move.id === collapseId)) {
+    throw new RulesContractError(
+      `rules.combat.beyonder_collapse.move_id: ${collapseId} is not a move on the final phase`,
+    );
+  }
+
+  const synergyRules = rules.combat.synergy;
+  if (rules.combat.team_up.gauge_cost > synergyRules.max) {
+    throw new RulesContractError('rules.combat.team_up.gauge_cost must not exceed synergy.max');
+  }
+
+  // A window wider than the animation it belongs to is either unwinnable or free, and a
+  // client cannot repair that at runtime, so it is rejected at load.
+  const ring = rules.timing.combat_ring;
+  if (!(ring.perfect_window_ms <= ring.good_window_ms && ring.good_window_ms <= ring.shrink_ms)) {
+    throw new RulesContractError('rules.timing.combat_ring: windows must be nested inside shrink_ms');
+  }
+  const parry = rules.timing.parry;
+  if (!(parry.perfect_window_ms <= parry.window_ms && parry.window_ms <= parry.telegraph_ms)) {
+    throw new RulesContractError('rules.timing.parry: windows must be nested inside telegraph_ms');
+  }
+
+  for (const trial of rules.trials) {
+    const arc = trial.arc;
+    if (arc === undefined) {
+      continue;
+    }
+    if (arc.overdrive_sweet_spot_deg < arc.sweet_spot_deg) {
+      throw new RulesContractError(`rules.trials.${trial.id}.arc: Overdrive must not narrow the sweet spot`);
+    }
+    if (arc.vent_ms >= arc.duration_ms) {
+      throw new RulesContractError(`rules.trials.${trial.id}.arc: vent_ms must be shorter than duration_ms`);
+    }
+  }
+}
+
+/** Find a hero by id, or undefined. */
+export function findHero(rules: GameRules, heroId: string): Hero | undefined {
+  return rules.heroes.find((hero) => hero.id === heroId);
+}
+
+/** Find a villain by id, or undefined. */
+export function findVillain(rules: GameRules, villainId: string): Villain | undefined {
+  return rules.villains.find((villain) => villain.id === villainId);
+}
+
+/** Stats for a hero at a given tier (0-3). Throws when the tier is absent. */
+export function heroStatsAt(hero: Hero, tier: number): TierStats {
+  const stats = hero.tiers.find((entry) => entry.tier === tier);
+  if (stats === undefined) {
+    throw new RulesContractError(`${hero.id}: no stats for tier ${tier}`);
+  }
+  return stats;
+}
+
+/** All synergies whose participating heroes are present in `heroIds`. */
+export function availableSynergies(rules: GameRules, heroIds: readonly string[]): Synergy[] {
+  const present = new Set(heroIds);
+  return rules.synergies.filter((synergy) => synergy.heroes.every((id) => present.has(id)));
+}
+
+/**
+ * The barons still standing between the player and Doomstadt.
+ *
+ * Doomstadt is gated on every baron in `gates.doomstadt.baron_ids`, not on a count, so a
+ * contract that names four barons can never be opened by defeating three of them.
+ */
+export function missingBarons(rules: GameRules, defeatedBaronIds: readonly string[]): string[] {
+  const defeated = new Set(defeatedBaronIds);
+  return rules.gates.doomstadt.baron_ids.filter((baronId) => !defeated.has(baronId));
+}
+
+/** Whether Doomstadt may be entered with the given defeated barons. */
+export function isDoomstadtUnlocked(rules: GameRules, defeatedBaronIds: readonly string[]): boolean {
+  if (!rules.gates.doomstadt.requires_all_barons_defeated) {
+    return true;
+  }
+  return missingBarons(rules, defeatedBaronIds).length === 0;
+}
+
+/**
+ * The contract, imported as JSON and validated once at module load.
+ *
+ * A bad contract fails here, at import, rather than mid-fight.
+ */
+export const rules: GameRules = parseRules(contractJson);
+
+/** The Arc Calibration mini-game tuning, or undefined when the contract does not ship it. */
+export function arcCalibrationTuning(rules: GameRules): ArcCalibration | undefined {
+  return rules.trials.find((trial) => trial.arc !== undefined)?.arc;
+}

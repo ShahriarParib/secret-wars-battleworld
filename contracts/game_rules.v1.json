@@ -1,0 +1,440 @@
+{
+  "contract_version": "1.0.0",
+  "game": {
+    "title": "Secret Wars: Battleworld",
+    "tick_rate_hz": 60,
+    "max_heroes_per_run": 4,
+    "energy_max": 100,
+    "energy_start": 0
+  },
+  "formulas": {
+    "note": "Integer-only, floor division at every step, so TypeScript and Python agree bit for bit. Each step is listed in order; skip a step when its condition is false.",
+    "calc_damage": "1) raw = atk * power_pct // 100; 2) if crit: raw = raw * crit_mult_pct // 100; 3) if target broken: raw = raw * break_mult_pct // 100; 4) dmg = raw * 100 // (100 + def); 5) return max(1, dmg)",
+    "calc_incoming_damage": "1) mitigated = raw * 100 // (100 + def); 2) absorbed = min(shield, mitigated); 3) return mitigated - absorbed",
+    "cap_reflect": "min(mitigated * reflect_pct // 100, reflect_cap)",
+    "turn_bonus": "max(0, par_turns - turns_taken) * points_per_turn_saved",
+    "scoring": "1) raw = base_points + turn_bonus + (no_damage_bonus if no_damage else 0) + (par_bonus if turns_taken <= par_turns else 0); 2) final = raw * difficulty_pct // 100",
+    "mulberry32": "a = (a + 0x6D2B79F5) mod 2^32; t = a; t = imul(t xor (t >>> 15), t or 1); t = t xor (t + imul(t xor (t >>> 7), t or 61)); return (t xor (t >>> 14)) >>> 0, then divide by 4294967296 for a float in [0, 1)"
+  },
+  "constants": {
+    "crit_mult_pct": 150,
+    "break_mult_pct": 125,
+    "assist_mult_pct": 75
+  },
+  "combat": {
+    "turn_queue": {
+      "ctb_threshold": 1000,
+      "note": "Each combatant holds a charge time gauge. A tick adds spd to it; at or above ctb_threshold the combatant acts and the threshold is subtracted, so no charge is lost. Ties resolve by actor index, ascending, so the queue is fully deterministic."
+    },
+    "armor_break": {
+      "stagger_turns": 1,
+      "pips_reset_on_break": true,
+      "delay_collapse_on_break": 1,
+      "note": "Abilities add break_pips to the target's armor. At or above the target's break_pips the armor shatters: the target is Broken for the rest of the current turn plus stagger_turns of its own turns, and its pips reset to 0. A Broken target takes break_mult_pct damage."
+    },
+    "villain_attack": {
+      "baron_power_pct": 100,
+      "baron_target": "single",
+      "note": "Barons have no move list: they strike one hero at baron_power_pct. Doom uses its per-phase moves instead, each with its own power_pct."
+    },
+    "rage": {
+      "min": 0,
+      "max": 100,
+      "gain_per_hit": 5,
+      "gain_per_ally_down": 25,
+      "note": "A villain's Rage rises each time it is struck and each time a hero falls. It never exceeds max; reaching max triggers Overload."
+    },
+    "overload": {
+      "power_pct": 150,
+      "turns": 2,
+      "resets_rage": true,
+      "note": "At max Rage the villain Overloads: its outgoing damage is multiplied by power_pct for turns of its own turns. Rage returns to min when the Overload ends."
+    },
+    "synergy": {
+      "min": 0,
+      "max": 200,
+      "gain_by_slot": { "basic": 10, "skill": 15, "ult": 25 },
+      "note": "The party's shared Synergy gauge. Each hero ability adds its slot's gain, clamped to max."
+    },
+    "team_up": {
+      "requires_full_gauge": true,
+      "gauge_cost": 200,
+      "free_interrupt": true,
+      "note": "A Team-Up may be fired at full Synergy without consuming the acting hero's turn: it is a free interrupt that resolves immediately and leaves the turn queue untouched."
+    },
+    "beyonder_collapse": {
+      "move_id": "beyonder_collapse",
+      "countdown_turns": 3,
+      "note": "In Doom's final phase this move is announced and counts down by one on each of Doom's turns. At 0 it resolves. The countdown is stated in the announcement so the player can race it; breaking Doom's armor adds combat.armor_break.delay_collapse_on_break turns."
+    }
+  },
+  "timing": {
+    "note": "Presentation timing for the combat stage, in milliseconds. None of it changes damage or scoring: the engine resolves a turn from the contract alone and the stage only decides how that turn is presented.",
+    "combat_ring": {
+      "shrink_ms": 900,
+      "perfect_window_ms": 120,
+      "good_window_ms": 320
+    },
+    "parry": {
+      "telegraph_ms": 520,
+      "window_ms": 260,
+      "perfect_window_ms": 100
+    },
+    "feedback": {
+      "hitstop_ms": 70,
+      "hitstop_crit_ms": 110,
+      "shake_px": 12,
+      "shake_decay_ms": 280,
+      "number_rise_ms": 900,
+      "onomatopoeia_ms": 650
+    },
+    "stage": {
+      "hero_strike_ms": 520,
+      "villain_strike_ms": 640,
+      "turn_gap_ms": 260
+    }
+  },
+  "heroes": [
+    {
+      "id": "iron_man_mk85",
+      "name": "Iron Man",
+      "title": "MK-85",
+      "tags": ["tech", "armor", "ranged"],
+      "tiers": [
+        { "tier": 0, "hp": 1000, "atk": 120, "def": 90, "spd": 110, "crit": 5 },
+        { "tier": 1, "hp": 1150, "atk": 135, "def": 100, "spd": 112, "crit": 7 },
+        { "tier": 2, "hp": 1300, "atk": 150, "def": 110, "spd": 114, "crit": 9 },
+        { "tier": 3, "hp": 1450, "atk": 165, "def": 120, "spd": 116, "crit": 12 }
+      ],
+      "kit": {
+        "basic": { "id": "repulsor_burst", "name": "Repulsor Burst", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 10, "break_pips": 1, "target": "single" },
+        "skill": { "id": "unibeam", "name": "Unibeam", "power_pct": 220, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "single" },
+        "ult": { "id": "charged_repulsor", "name": "Charged Repulsor", "power_pct": 400, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 3, "target": "single" }
+      },
+      "s_rank_perk": { "id": "arc_overdrive", "name": "Arc Overdrive", "description": "Against a broken target, crit chance rises by 10.", "crit_bonus_vs_broken": 10 }
+    },
+    {
+      "id": "captain_america",
+      "name": "Captain America",
+      "title": "First Avenger",
+      "tags": ["tactician", "shield", "melee"],
+      "tiers": [
+        { "tier": 0, "hp": 1150, "atk": 105, "def": 120, "spd": 100, "crit": 5 },
+        { "tier": 1, "hp": 1300, "atk": 118, "def": 130, "spd": 102, "crit": 7 },
+        { "tier": 2, "hp": 1450, "atk": 131, "def": 140, "spd": 104, "crit": 9 },
+        { "tier": 3, "hp": 1600, "atk": 144, "def": 150, "spd": 106, "crit": 12 }
+      ],
+      "kit": {
+        "basic": { "id": "shield_bash", "name": "Shield Bash", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 12, "break_pips": 1, "target": "single" },
+        "skill": { "id": "vibranium_ricochet", "name": "Vibranium Ricochet", "power_pct": 180, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "all" },
+        "ult": { "id": "aegis_counter", "name": "Aegis Counter", "power_pct": 300, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 2, "target": "single", "shield_hp": 350 }
+      },
+      "s_rank_perk": { "id": "mirror_aegis", "name": "Mirror Aegis", "description": "Reflects a share of mitigated damage back at the attacker, up to a cap.", "reflect_pct": 35, "reflect_cap": 400 }
+    },
+    {
+      "id": "thor_stormbreaker",
+      "name": "Thor",
+      "title": "Stormbreaker",
+      "tags": ["asgardian", "storm", "melee"],
+      "tiers": [
+        { "tier": 0, "hp": 1300, "atk": 140, "def": 100, "spd": 90, "crit": 8 },
+        { "tier": 1, "hp": 1450, "atk": 155, "def": 110, "spd": 92, "crit": 10 },
+        { "tier": 2, "hp": 1600, "atk": 170, "def": 120, "spd": 94, "crit": 12 },
+        { "tier": 3, "hp": 1750, "atk": 185, "def": 130, "spd": 96, "crit": 15 }
+      ],
+      "kit": {
+        "basic": { "id": "stormbreaker_cleave", "name": "Stormbreaker Cleave", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 10, "break_pips": 1, "target": "single" },
+        "skill": { "id": "thunder_caller", "name": "Thunder Caller", "power_pct": 200, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 2, "target": "all" },
+        "ult": { "id": "bifrost_forge_surge", "name": "Bifrost Forge Surge", "power_pct": 380, "cooldown_turns": 5, "energy_cost": 100, "energy_gain": 0, "break_pips": 4, "target": "all" }
+      },
+      "s_rank_perk": { "id": "thunderhead", "name": "Thunderhead", "description": "Every ability adds one extra break pip.", "extra_break_pips": 1 }
+    },
+    {
+      "id": "doctor_strange",
+      "name": "Doctor Strange",
+      "title": "Sorcerer Supreme",
+      "tags": ["mystic", "support", "ranged"],
+      "tiers": [
+        { "tier": 0, "hp": 900, "atk": 115, "def": 80, "spd": 105, "crit": 6 },
+        { "tier": 1, "hp": 1020, "atk": 128, "def": 90, "spd": 107, "crit": 8 },
+        { "tier": 2, "hp": 1140, "atk": 141, "def": 100, "spd": 109, "crit": 10 },
+        { "tier": 3, "hp": 1260, "atk": 154, "def": 110, "spd": 111, "crit": 13 }
+      ],
+      "kit": {
+        "basic": { "id": "bolt_of_balthakk", "name": "Bolt of Balthakk", "power_pct": 100, "cooldown_turns": 0, "energy_cost": 0, "energy_gain": 12, "break_pips": 1, "target": "single" },
+        "skill": { "id": "astral_portals", "name": "Astral Portals", "power_pct": 160, "cooldown_turns": 3, "energy_cost": 0, "energy_gain": 0, "break_pips": 1, "target": "all", "heal_hp": 250 },
+        "ult": { "id": "eye_of_agamotto", "name": "Eye of Agamotto", "power_pct": 260, "cooldown_turns": 6, "energy_cost": 100, "energy_gain": 0, "break_pips": 2, "target": "all", "heal_hp": 500 }
+      },
+      "s_rank_perk": { "id": "sanctum_sigil", "name": "Sanctum Sigil", "description": "Heals from Strange's kit grant the target one break pip of protection.", "heal_break_guard_pips": 1 }
+    }
+  ],
+  "synergies": [
+    {
+      "id": "charged_repulsor",
+      "name": "Charged Repulsor",
+      "heroes": ["iron_man_mk85", "thor_stormbreaker"],
+      "description": "Thor charges the repulsor array; Iron Man's next Unibeam hits every enemy.",
+      "power_pct": 320,
+      "break_pips": 3,
+      "energy_cost": 60,
+      "cooldown_turns": 4
+    },
+    {
+      "id": "concussive_prism",
+      "name": "Concussive Prism",
+      "heroes": ["iron_man_mk85", "doctor_strange"],
+      "description": "A prism of refracted repulsor fire staggers the target.",
+      "power_pct": 280,
+      "break_pips": 4,
+      "energy_cost": 50,
+      "cooldown_turns": 4
+    },
+    {
+      "id": "astral_portals",
+      "name": "Astral Portals",
+      "heroes": ["doctor_strange", "thor_stormbreaker"],
+      "description": "Stormbreaker is thrown through a portal and lands behind the enemy line.",
+      "power_pct": 340,
+      "break_pips": 3,
+      "energy_cost": 60,
+      "cooldown_turns": 4
+    },
+    {
+      "id": "mirror_aegis",
+      "name": "Mirror Aegis",
+      "heroes": ["captain_america", "doctor_strange"],
+      "description": "The shield becomes a mirror ward that reflects the next hit.",
+      "power_pct": 0,
+      "shield_hp": 500,
+      "reflect_pct": 50,
+      "reflect_cap": 600,
+      "energy_cost": 40,
+      "cooldown_turns": 5
+    },
+    {
+      "id": "trinity_convergence",
+      "name": "Trinity Convergence",
+      "alt_name": "Battleworld Omega",
+      "heroes": ["iron_man_mk85", "captain_america", "thor_stormbreaker", "doctor_strange"],
+      "description": "All four act at once. Battleworld Omega damage plus a full-party shield.",
+      "power_pct": 520,
+      "break_pips": 6,
+      "shield_hp": 400,
+      "energy_cost": 100,
+      "cooldown_turns": 8
+    }
+  ],
+  "trials": [
+    {
+      "id": "arc_calibration",
+      "name": "Arc Calibration",
+      "hero_id": "iron_man_mk85",
+      "par_turns": 6,
+      "min_clear_ms": 120000,
+      "rank_cutoffs": { "S": 9000, "A": 7000, "B": 5000, "C": 0 },
+      "arc": {
+        "note": "Three reactor arcs spin around the arc reactor; each press locks the next arc and is graded by the angular distance between its needle and the centre of the gold sweet spot. A lock is graded PERFECT inside perfect_fraction_pct of the sweet spot's half-width and GOOD inside the half-width; anything else is a MISS. Spin starts at base_spin_deg_per_s and gains spin_gain_deg_per_s per lock up to max_spin_deg_per_s, so the run tightens as it goes. A miss adds heat, a hit cools it, and heat at heat_max_pct forces a vent that locks every arc for vent_ms. A hit pays its base points times overdrive_mult_pct when the streak has reached overdrive_streak, plus streak_bonus_points per consecutive hit up to overdrive_streak. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "arcs": 3,
+        "rearm_ms": 500,
+        "base_spin_deg_per_s": 120,
+        "spin_gain_deg_per_s": 8,
+        "max_spin_deg_per_s": 240,
+        "sweet_spot_deg": 40,
+        "perfect_fraction_pct": 50,
+        "overdrive_streak": 4,
+        "overdrive_sweet_spot_deg": 64,
+        "overdrive_mult_pct": 150,
+        "heat_per_miss_pct": 20,
+        "heat_cool_per_hit_pct": 6,
+        "heat_max_pct": 100,
+        "vent_ms": 1200,
+        "points_per_perfect": 250,
+        "points_per_good": 120,
+        "streak_bonus_points": 25
+      }
+    },
+    {
+      "id": "vibranium_ricochet",
+      "name": "Vibranium Ricochet",
+      "hero_id": "captain_america",
+      "par_turns": 7,
+      "min_clear_ms": 140000,
+      "rank_cutoffs": { "S": 8500, "A": 6500, "B": 4500, "C": 0 }
+    },
+    {
+      "id": "bifrost_forge_surge",
+      "name": "Bifrost Forge Surge",
+      "hero_id": "thor_stormbreaker",
+      "par_turns": 6,
+      "min_clear_ms": 120000,
+      "rank_cutoffs": { "S": 9500, "A": 7500, "B": 5500, "C": 0 }
+    },
+    {
+      "id": "sanctum_sigil_trace",
+      "name": "Sanctum Sigil Trace",
+      "hero_id": "doctor_strange",
+      "par_turns": 8,
+      "min_clear_ms": 160000,
+      "rank_cutoffs": { "S": 8000, "A": 6000, "B": 4000, "C": 0 }
+    }
+  ],
+  "villains": [
+    {
+      "id": "ultron_prime",
+      "name": "Ultron-Prime",
+      "baron": true,
+      "hp": 2400,
+      "atk": 130,
+      "def": 110,
+      "spd": 95,
+      "crit": 5,
+      "break_pips": 6,
+      "weaknesses": ["storm", "mystic"],
+      "score_value": 5000,
+      "par_turns": 10,
+      "relics": ["cradle_core", "subroutine_shard"]
+    },
+    {
+      "id": "baron_mordo",
+      "name": "Baron Mordo",
+      "baron": true,
+      "hp": 2200,
+      "atk": 145,
+      "def": 95,
+      "spd": 105,
+      "crit": 8,
+      "break_pips": 6,
+      "weaknesses": ["tech", "melee"],
+      "score_value": 5000,
+      "par_turns": 10,
+      "relics": ["watoomb_fragment", "mirror_dimension_shard"]
+    },
+    {
+      "id": "baron_maestro",
+      "name": "Baron Maestro",
+      "baron": true,
+      "hp": 2800,
+      "atk": 150,
+      "def": 125,
+      "spd": 85,
+      "crit": 6,
+      "break_pips": 7,
+      "weaknesses": ["mystic", "shield"],
+      "score_value": 5000,
+      "par_turns": 11,
+      "relics": ["gamma_heart", "worldbreaker_knuckle"]
+    },
+    {
+      "id": "proxima_midnight",
+      "name": "Proxima Midnight",
+      "baron": true,
+      "hp": 2100,
+      "atk": 155,
+      "def": 90,
+      "spd": 120,
+      "crit": 12,
+      "break_pips": 5,
+      "weaknesses": ["armor", "asgardian"],
+      "score_value": 5000,
+      "par_turns": 9,
+      "relics": ["glider_lance_tip", "black_order_sigil"]
+    },
+    {
+      "id": "god_emperor_doom",
+      "name": "God Emperor Doom",
+      "baron": false,
+      "hp": 3900,
+      "score_value": 25000,
+      "par_turns": 16,
+      "phases": [
+        {
+          "id": 1,
+          "name": "Sovereign",
+          "hp": 1365,
+          "atk": 160,
+          "def": 130,
+          "spd": 100,
+          "crit": 8,
+          "break_pips": 6,
+          "weaknesses": ["storm", "mystic"],
+          "moves": [
+            { "id": "imperial_decree", "name": "Imperial Decree", "power_pct": 120, "target": "single" },
+            { "id": "doombot_volley", "name": "Doombot Volley", "power_pct": 90, "target": "all" }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "Cataclysm",
+          "hp": 1365,
+          "atk": 185,
+          "def": 140,
+          "spd": 110,
+          "crit": 10,
+          "break_pips": 6,
+          "weaknesses": ["tech", "shield"],
+          "moves": [
+            { "id": "worldbreaker_wave", "name": "Worldbreaker Wave", "power_pct": 150, "target": "all" },
+            { "id": "cosmic_flare", "name": "Cosmic Flare", "power_pct": 180, "target": "single" }
+          ]
+        },
+        {
+          "id": 3,
+          "name": "God Emperor",
+          "hp": 1170,
+          "atk": 210,
+          "def": 150,
+          "spd": 120,
+          "crit": 15,
+          "break_pips": 8,
+          "weaknesses": ["asgardian", "tactician"],
+          "moves": [
+            {
+              "id": "beyonder_collapse",
+              "name": "BEYONDER COLLAPSE",
+              "power_pct": 400,
+              "target": "all",
+              "unblockable": true,
+              "description": "Doom folds Battleworld inward. Unblockable, cannot be parried."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "relics": [
+    { "id": "cradle_core", "name": "Cradle Core", "baron_id": "ultron_prime", "bonus": { "atk": 10 } },
+    { "id": "subroutine_shard", "name": "Subroutine Shard", "baron_id": "ultron_prime", "bonus": { "spd": 4 } },
+    { "id": "watoomb_fragment", "name": "Staff of Watoomb Fragment", "baron_id": "baron_mordo", "bonus": { "crit": 3 } },
+    { "id": "mirror_dimension_shard", "name": "Mirror Dimension Shard", "baron_id": "baron_mordo", "bonus": { "def": 12 } },
+    { "id": "gamma_heart", "name": "Gamma Heart", "baron_id": "baron_maestro", "bonus": { "hp": 150 } },
+    { "id": "worldbreaker_knuckle", "name": "Worldbreaker Knuckle", "baron_id": "baron_maestro", "bonus": { "atk": 14 } },
+    { "id": "glider_lance_tip", "name": "Glider Lance Tip", "baron_id": "proxima_midnight", "bonus": { "spd": 6 } },
+    { "id": "black_order_sigil", "name": "Black Order Sigil", "baron_id": "proxima_midnight", "bonus": { "crit": 4 } }
+  ],
+  "gates": {
+    "doomstadt": {
+      "requires_all_barons_defeated": true,
+      "baron_ids": ["ultron_prime", "baron_mordo", "baron_maestro", "proxima_midnight"],
+      "locked_message": "Doomstadt is sealed until all four Barons fall."
+    },
+    "doom_phase_transition": {
+      "trigger": "phase_hp_depleted",
+      "transition_ms": 2500,
+      "invulnerable_during_transition": true
+    }
+  },
+  "difficulty": [
+    { "id": "STANDARD", "multiplier": 1.0, "multiplier_pct": 100 },
+    { "id": "HEROIC", "multiplier": 1.25, "multiplier_pct": 125 },
+    { "id": "INCURSION", "multiplier": 1.6, "multiplier_pct": 160 }
+  ],
+  "scoring": {
+    "base_points": 8000,
+    "points_per_turn_saved": 150,
+    "par_bonus": 1500,
+    "no_damage_bonus": 2000,
+    "assist_mult_pct": 75,
+    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 }
+  }
+}

@@ -1,0 +1,325 @@
+{
+  "contract_version": "1.0.0",
+  "note": "Golden vectors pinning the Python and TypeScript implementations of the formulas in contracts/game_rules.v1.json. Integer results must match exactly; mulberry32 floats are compared with a 1e-12 tolerance.",
+  "float_tolerance": 1e-12,
+  "vectors": [
+    {
+      "id": "mulberry_seed_0",
+      "op": "mulberry32",
+      "input": {
+        "seed": 0,
+        "count": 4
+      },
+      "expected_uint32": [
+        1144304738,
+        1416247,
+        958946056,
+        627933444
+      ],
+      "expected_floats": [
+        0.26642920868471265,
+        0.0003297457005828619,
+        0.2232720274478197,
+        0.1462021479383111
+      ]
+    },
+    {
+      "id": "mulberry_seed_1",
+      "op": "mulberry32",
+      "input": {
+        "seed": 1,
+        "count": 4
+      },
+      "expected_uint32": [
+        2693262067,
+        11749833,
+        2265367787,
+        4213581821
+      ],
+      "expected_floats": [
+        0.6270739405881613,
+        0.002735721180215478,
+        0.5274470399599522,
+        0.9810509674716741
+      ]
+    },
+    {
+      "id": "mulberry_seed_42",
+      "op": "mulberry32",
+      "input": {
+        "seed": 42,
+        "count": 4
+      },
+      "expected_uint32": [
+        2581720956,
+        1925393290,
+        3661312704,
+        2876485805
+      ],
+      "expected_floats": [
+        0.6011037519201636,
+        0.44829055899754167,
+        0.8524657934904099,
+        0.6697340414393693
+      ]
+    },
+    {
+      "id": "mulberry_seed_max",
+      "op": "mulberry32",
+      "input": {
+        "seed": 4294967295,
+        "count": 3
+      },
+      "expected_uint32": [
+        3850105811,
+        813802916,
+        3073704848
+      ],
+      "expected_floats": [
+        0.8964226141106337,
+        0.189478256739676,
+        0.7156526781618595
+      ]
+    },
+    {
+      "id": "damage_basic_no_mods",
+      "op": "calcDamage",
+      "input": {
+        "atk": 120,
+        "power_pct": 100,
+        "def": 110,
+        "crit": false,
+        "target_broken": false,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 57
+    },
+    {
+      "id": "damage_skill_crit",
+      "op": "calcDamage",
+      "input": {
+        "atk": 165,
+        "power_pct": 220,
+        "def": 110,
+        "crit": true,
+        "target_broken": false,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 259
+    },
+    {
+      "id": "damage_broken_target",
+      "op": "calcDamage",
+      "input": {
+        "atk": 185,
+        "power_pct": 380,
+        "def": 150,
+        "crit": false,
+        "target_broken": true,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 351
+    },
+    {
+      "id": "damage_crit_and_broken",
+      "op": "calcDamage",
+      "input": {
+        "atk": 185,
+        "power_pct": 380,
+        "def": 150,
+        "crit": true,
+        "target_broken": true,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 526
+    },
+    {
+      "id": "damage_minimum_floor",
+      "op": "calcDamage",
+      "input": {
+        "atk": 1,
+        "power_pct": 1,
+        "def": 9999,
+        "crit": false,
+        "target_broken": false,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 1
+    },
+    {
+      "id": "damage_zero_defense",
+      "op": "calcDamage",
+      "input": {
+        "atk": 140,
+        "power_pct": 200,
+        "def": 0,
+        "crit": false,
+        "target_broken": false,
+        "crit_mult_pct": 150,
+        "break_mult_pct": 125
+      },
+      "expected": 280
+    },
+    {
+      "id": "incoming_no_shield",
+      "op": "calcIncomingDamage",
+      "input": {
+        "raw": 500,
+        "def": 120,
+        "shield": 0
+      },
+      "expected": 227
+    },
+    {
+      "id": "incoming_partial_shield",
+      "op": "calcIncomingDamage",
+      "input": {
+        "raw": 500,
+        "def": 120,
+        "shield": 100
+      },
+      "expected": 127
+    },
+    {
+      "id": "incoming_shield_absorbs_all",
+      "op": "calcIncomingDamage",
+      "input": {
+        "raw": 500,
+        "def": 120,
+        "shield": 1000
+      },
+      "expected": 0
+    },
+    {
+      "id": "reflect_under_cap",
+      "op": "capReflect",
+      "input": {
+        "raw": 400,
+        "def": 150,
+        "reflect_pct": 35,
+        "reflect_cap": 400
+      },
+      "intermediate": {
+        "mitigated": 160
+      },
+      "expected": 56
+    },
+    {
+      "id": "reflect_at_cap",
+      "op": "capReflect",
+      "input": {
+        "raw": 2000,
+        "def": 150,
+        "reflect_pct": 35,
+        "reflect_cap": 400
+      },
+      "intermediate": {
+        "mitigated": 800
+      },
+      "expected": 280
+    },
+    {
+      "id": "reflect_mirror_aegis_synergy",
+      "op": "capReflect",
+      "input": {
+        "raw": 900,
+        "def": 90,
+        "reflect_pct": 50,
+        "reflect_cap": 600
+      },
+      "intermediate": {
+        "mitigated": 473
+      },
+      "expected": 236
+    },
+    {
+      "id": "score_standard_under_par",
+      "op": "score",
+      "input": {
+        "base_points": 8000,
+        "par_turns": 10,
+        "turns_taken": 7,
+        "no_damage": false,
+        "difficulty_id": "STANDARD",
+        "difficulty_pct": 100,
+        "points_per_turn_saved": 150,
+        "par_bonus": 1500,
+        "no_damage_bonus": 2000
+      },
+      "intermediate": {
+        "turn_bonus": 450
+      },
+      "expected": 9950,
+      "expected_rank": "B",
+      "expected_assist_score": 7462
+    },
+    {
+      "id": "score_heroic_no_damage",
+      "op": "score",
+      "input": {
+        "base_points": 8000,
+        "par_turns": 10,
+        "turns_taken": 9,
+        "no_damage": true,
+        "difficulty_id": "HEROIC",
+        "difficulty_pct": 125,
+        "points_per_turn_saved": 150,
+        "par_bonus": 1500,
+        "no_damage_bonus": 2000
+      },
+      "intermediate": {
+        "turn_bonus": 150
+      },
+      "expected": 14562,
+      "expected_rank": "A",
+      "expected_assist_score": 10921
+    },
+    {
+      "id": "score_incursion_over_par",
+      "op": "score",
+      "input": {
+        "base_points": 8000,
+        "par_turns": 16,
+        "turns_taken": 20,
+        "no_damage": false,
+        "difficulty_id": "INCURSION",
+        "difficulty_pct": 160,
+        "points_per_turn_saved": 150,
+        "par_bonus": 1500,
+        "no_damage_bonus": 2000
+      },
+      "intermediate": {
+        "turn_bonus": 0
+      },
+      "expected": 12800,
+      "expected_rank": "A",
+      "expected_assist_score": 9600
+    },
+    {
+      "id": "score_standard_exactly_par",
+      "op": "score",
+      "input": {
+        "base_points": 8000,
+        "par_turns": 10,
+        "turns_taken": 10,
+        "no_damage": true,
+        "difficulty_id": "STANDARD",
+        "difficulty_pct": 100,
+        "points_per_turn_saved": 150,
+        "par_bonus": 1500,
+        "no_damage_bonus": 2000
+      },
+      "intermediate": {
+        "turn_bonus": 0
+      },
+      "expected": 11500,
+      "expected_rank": "A",
+      "expected_assist_score": 8625
+    }
+  ]
+}

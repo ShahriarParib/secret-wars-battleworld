@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Blocks direct pushes to main/dev and any force push.
+set -euo pipefail
+
+protected_re='^refs/heads/(main|dev)$'
+zero_sha='0000000000000000000000000000000000000000'
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" =~ $protected_re ]]; then
+    echo "pre-push: refusing direct push to ${remote_ref#refs/heads/}." >&2
+    echo "pre-push: open a PR instead (feat/<slice>-<name> -> dev, release PR dev -> main)." >&2
+    exit 1
+  fi
+
+  if [[ "$local_sha" != "$zero_sha" && "$remote_sha" != "$zero_sha" ]]; then
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+      echo "pre-push: ${remote_ref#refs/heads/} would be force-pushed or rewound." >&2
+      echo "pre-push: force pushes are forbidden by puku.md." >&2
+      exit 1
+    fi
+  fi
+done
+
+exit 0
