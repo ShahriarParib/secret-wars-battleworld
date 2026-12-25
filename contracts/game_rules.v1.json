@@ -68,6 +68,32 @@
       "note": "In Doom's final phase this move is announced and counts down by one on each of Doom's turns. At 0 it resolves. The countdown is stated in the announcement so the player can race it; breaking Doom's armor adds combat.armor_break.delay_collapse_on_break turns."
     }
   },
+  "timing": {
+    "note": "Presentation timing for the combat stage, in milliseconds. None of it changes damage or scoring: the engine resolves a turn from the contract alone and the stage only decides how that turn is presented.",
+    "combat_ring": {
+      "shrink_ms": 900,
+      "perfect_window_ms": 120,
+      "good_window_ms": 320
+    },
+    "parry": {
+      "telegraph_ms": 520,
+      "window_ms": 260,
+      "perfect_window_ms": 100
+    },
+    "feedback": {
+      "hitstop_ms": 70,
+      "hitstop_crit_ms": 110,
+      "shake_px": 12,
+      "shake_decay_ms": 280,
+      "number_rise_ms": 900,
+      "onomatopoeia_ms": 650
+    },
+    "stage": {
+      "hero_strike_ms": 520,
+      "villain_strike_ms": 640,
+      "turn_gap_ms": 260
+    }
+  },
   "heroes": [
     {
       "id": "iron_man_mk85",
@@ -205,7 +231,28 @@
       "hero_id": "iron_man_mk85",
       "par_turns": 6,
       "min_clear_ms": 120000,
-      "rank_cutoffs": { "S": 9000, "A": 7000, "B": 5000, "C": 0 }
+      "rank_cutoffs": { "S": 9000, "A": 7000, "B": 5000, "C": 0 },
+      "arc": {
+        "note": "Three reactor arcs spin around the arc reactor; each press locks the next arc and is graded by the angular distance between its needle and the centre of the gold sweet spot. A lock is graded PERFECT inside perfect_fraction_pct of the sweet spot's half-width and GOOD inside the half-width; anything else is a MISS. Spin starts at base_spin_deg_per_s and gains spin_gain_deg_per_s per lock up to max_spin_deg_per_s, so the run tightens as it goes. A miss adds heat, a hit cools it, and heat at heat_max_pct forces a vent that locks every arc for vent_ms. A hit pays its base points times overdrive_mult_pct when the streak has reached overdrive_streak, plus streak_bonus_points per consecutive hit up to overdrive_streak. Every number the mini-game uses is read from here.",
+        "duration_ms": 30000,
+        "arcs": 3,
+        "rearm_ms": 500,
+        "base_spin_deg_per_s": 120,
+        "spin_gain_deg_per_s": 8,
+        "max_spin_deg_per_s": 240,
+        "sweet_spot_deg": 40,
+        "perfect_fraction_pct": 50,
+        "overdrive_streak": 4,
+        "overdrive_sweet_spot_deg": 64,
+        "overdrive_mult_pct": 150,
+        "heat_per_miss_pct": 20,
+        "heat_cool_per_hit_pct": 6,
+        "heat_max_pct": 100,
+        "vent_ms": 1200,
+        "points_per_perfect": 250,
+        "points_per_good": 120,
+        "streak_bonus_points": 25
+      }
     },
     {
       "id": "vibranium_ricochet",
@@ -246,7 +293,6 @@
       "weaknesses": ["storm", "mystic"],
       "score_value": 5000,
       "par_turns": 10,
-      "min_clear_ms": 240000,
       "relics": ["cradle_core", "subroutine_shard"]
     },
     {
@@ -262,7 +308,6 @@
       "weaknesses": ["tech", "melee"],
       "score_value": 5000,
       "par_turns": 10,
-      "min_clear_ms": 240000,
       "relics": ["watoomb_fragment", "mirror_dimension_shard"]
     },
     {
@@ -278,7 +323,6 @@
       "weaknesses": ["mystic", "shield"],
       "score_value": 5000,
       "par_turns": 11,
-      "min_clear_ms": 260000,
       "relics": ["gamma_heart", "worldbreaker_knuckle"]
     },
     {
@@ -294,7 +338,6 @@
       "weaknesses": ["armor", "asgardian"],
       "score_value": 5000,
       "par_turns": 9,
-      "min_clear_ms": 220000,
       "relics": ["glider_lance_tip", "black_order_sigil"]
     },
     {
@@ -304,7 +347,6 @@
       "hp": 3900,
       "score_value": 25000,
       "par_turns": 16,
-      "min_clear_ms": 420000,
       "phases": [
         {
           "id": 1,
@@ -393,7 +435,6 @@
     "par_bonus": 1500,
     "no_damage_bonus": 2000,
     "assist_mult_pct": 75,
-    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 },
-    "min_clear_ms": 60000
+    "rank_cutoffs": { "S+": 20000, "S": 15000, "A": 11500, "B": 8000, "C": 0 }
   }
 }

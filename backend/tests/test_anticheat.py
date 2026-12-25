@@ -11,10 +11,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
 from app.security.signing import sign_session_token
 from app.services import anti_cheat, sim_engine
-from app.services.replay_codec import Replay, ReplaySetup, encode_replay
+from app.services.replay_codec import Replay, ReplaySetup, decode_replay, encode_replay
 
 from tests.support_runs import BARON_IDS, PARTY, encoded_run, rules
 
@@ -229,18 +228,61 @@ def test_the_wall_clock_slack_absorbs_a_slow_client() -> None:
     assert anti_cheat.CLEAR_EXCEEDS_WALL_CLOCK in beyond_slack.reasons
 
 
-def test_the_minimum_clear_time_comes_from_the_contract() -> None:
+def _floor(villain_id: str = VILLAIN) -> int:
+    """The presentation floor for a genuine run against ``villain_id``."""
+    encoded, _replay, _state = encoded_run(villain_id, DIFFICULTY, SEED)
+    return anti_cheat.presentation_floor_ms(rules(), decode_replay(encoded).actions)
+
+
+def test_a_duration_just_below_the_presentation_floor_is_flagged() -> None:
+    _encoded, submission, _state = _truth()
+
+    result = _verify(replace(submission, claimed_duration_ms=_floor() - 1))
+
+    assert anti_cheat.CLEAR_TOO_FAST in result.reasons
+
+
+def test_a_duration_at_the_presentation_floor_is_not_flagged() -> None:
+    _encoded, submission, _state = _truth()
+
+    result = _verify(replace(submission, claimed_duration_ms=_floor()))
+
+    assert anti_cheat.CLEAR_TOO_FAST not in result.reasons
+
+
+def test_a_genuine_run_presented_at_the_pace_the_stage_actually_uses_verifies() -> None:
+    """The floor must be reachable: a real fight is presented in about a minute.
+
+    A floor no genuine run can meet would flag every honest player and empty the
+    leaderboard, which is exactly what a flat per-villain minimum did: it demanded four
+    minutes for a Baron the stage presents in under forty seconds. The three-phase Doom
+    raid is the longest run in the game and still lands well inside two minutes.
+    """
+    for villain_id in BARON_IDS:
+        assert _floor(villain_id) < 60_000
+    assert _floor("god_emperor_doom") < 120_000
+
+
+def test_the_floor_rises_with_the_number_of_presented_turns() -> None:
     contract = rules()
+    hero_turn = {"kind": "ability", "hero": 0, "slot": "basic"}
 
-    assert anti_cheat.min_clear_ms(contract, "ultron_prime") == 240_000
-    assert anti_cheat.min_clear_ms(contract, "god_emperor_doom") == 420_000
+    one = anti_cheat.presentation_floor_ms(contract, (hero_turn,))
+    two = anti_cheat.presentation_floor_ms(contract, (hero_turn, hero_turn))
+
+    assert two > one
 
 
-def test_an_unknown_villain_has_no_minimum_clear_time() -> None:
-    from app.services.replay_codec import ReplayError
+def test_a_villain_turn_cannot_be_presented_faster_than_its_telegraph_and_strike() -> None:
+    contract = rules()
+    parry = contract["timing"]["parry"]
+    stage = contract["timing"]["stage"]
+    villain_turn = {"kind": "villain"}
 
-    with pytest.raises(ReplayError, match="unknown villain"):
-        anti_cheat.min_clear_ms(rules(), "not_a_villain")
+    one = anti_cheat.presentation_floor_ms(contract, (villain_turn,))
+    two = anti_cheat.presentation_floor_ms(contract, (villain_turn, villain_turn))
+
+    assert two - one >= (parry["telegraph_ms"] + parry["window_ms"] + stage["villain_strike_ms"])
 
 
 # --- Tokens -----------------------------------------------------------------

@@ -8,9 +8,10 @@ Environment variables are the upper-cased field names: ``APP_ENV``,
 ``LOG_LEVEL``, ``DATABASE_URL``, ``REDIS_URL``, ``MATCH_SIGNING_SECRET``,
 ``CORS_ORIGINS`` and ``RULES_PATH``.
 
-No balance or timing number lives here. ``min_clear_ms`` and every other gameplay
-value are read from ``contracts/game_rules.v1.json`` at request time, so the
-contract stays the single source of truth.
+No balance or timing number lives here. Every gameplay value, including the
+presentation timing the clear-time floor is derived from, is read from
+``contracts/game_rules.v1.json`` at request time, so the contract stays the single
+source of truth.
 """
 
 from __future__ import annotations

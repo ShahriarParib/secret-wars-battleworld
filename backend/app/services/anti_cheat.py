@@ -34,7 +34,7 @@ from typing import Any, Final
 
 from app.security.signing import SessionTokenError, verify_session_token
 from app.services import sim_engine
-from app.services.replay_codec import ReplayError, decode_replay
+from app.services.replay_codec import Replay, ReplayError, decode_replay
 from app.services.replay_runner import ReplayRun, run_replay
 
 #: Outcome constants, matching ``matches.verification_status``.
@@ -176,12 +176,44 @@ def domain_locked(rules: dict[str, Any], context: MatchContext) -> bool:
     return not _baron_ids(rules) <= context.barons_defeated
 
 
-def min_clear_ms(rules: dict[str, Any], villain_id: str) -> int:
-    """The shortest clear the contract considers possible for a villain."""
-    villain = sim_engine.find_villain(rules, villain_id)
-    if villain is None:
-        raise ReplayError(f"unknown villain {villain_id}")
-    return int(villain.get("min_clear_ms", rules["scoring"]["min_clear_ms"]))
+def presentation_floor_ms(rules: dict[str, Any], actions: tuple[dict[str, Any], ...]) -> int:
+    """The shortest wall-clock time the shipped stage needs to present these actions.
+
+    The floor is derived, never configured: every number comes from the contract's
+    ``timing`` block and from the replay's own action list, so a client cannot lower it
+    and a balance edit cannot silently break it.
+
+    A hero turn costs its strike animation plus the gap that follows it; the ring can be
+    locked the instant it opens, so it adds nothing. A villain turn costs the full
+    telegraph and parry window, the gap before the strike, the strike itself and the gap
+    after it. The opening costs the intro plus the first gap. The last action ends the
+    fight the moment it resolves, so nothing follows it.
+    """
+    timing = rules["timing"]
+    stage = timing["stage"]
+    parry = timing["parry"]
+    gap = int(stage["turn_gap_ms"])
+    hero_post = int(stage["hero_strike_ms"]) + gap
+    villain_pre = int(parry["telegraph_ms"]) + int(parry["window_ms"]) + gap
+    villain_post = int(stage["villain_strike_ms"]) + gap
+
+    total = gap * 3
+    last = len(actions) - 1
+    for index, action in enumerate(actions):
+        kind = action.get("kind")
+        if kind == "villain":
+            total += villain_pre
+            post = villain_post
+        elif kind == "ability":
+            post = hero_post
+        else:
+            # Team-Ups and phase-transition completions are interrupts: they resolve
+            # without advancing the queue. A floor is a lower bound, so they cost nothing
+            # rather than a guessed transition length that could flag a genuine run.
+            post = 0
+        if index != last:
+            total += post
+    return total
 
 
 def trial_score_cap(rules: dict[str, Any], villain_id: str, score: int) -> bool:
@@ -260,12 +292,20 @@ def _check_events(run: ReplayRun, rules: dict[str, Any]) -> list[str]:
 
 
 def _check_timing(
-    rules: dict[str, Any], context: MatchContext, submission: Submission, now: datetime
+    rules: dict[str, Any],
+    context: MatchContext,
+    submission: Submission,
+    replay: Replay,
+    now: datetime,
 ) -> list[str]:
-    """Wall-clock plausibility of a claimed clear time."""
+    """Wall-clock plausibility of a claimed clear time.
+
+    The floor is what presenting this exact replay takes at best, so a genuine run passes
+    and a fabricated duration cannot.
+    """
     reasons: list[str] = []
     duration = submission.claimed_duration_ms
-    if duration < min_clear_ms(rules, context.villain_id):
+    if duration < presentation_floor_ms(rules, replay.actions):
         reasons.append(CLEAR_TOO_FAST)
 
     elapsed_ms = int((now - context.started_at).total_seconds() * 1000)
@@ -376,7 +416,7 @@ def verify_submission(
 
     reasons = _check_events(run, rules)
     reasons += _check_cooldowns(run)
-    reasons += _check_timing(rules, context, submission, now)
+    reasons += _check_timing(rules, context, submission, replay, now)
     reasons += _check_claim(submission, score, rank, turns)
     if trial_score_cap(rules, context.villain_id, score):
         reasons.append(TRIAL_SCORE_ABOVE_CAP)

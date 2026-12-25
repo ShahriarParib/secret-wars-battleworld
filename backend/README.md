@@ -100,8 +100,9 @@ Environment variables are the upper-cased setting names:
 | `CORS_ORIGINS` | comma-separated |
 | `RULES_PATH` | defaults to `contracts/game_rules.v1.json`, resolved by walking up from the package |
 
-No balance or timing value is configured here. `min_clear_ms` and every other
-gameplay number are read from `contracts/game_rules.v1.json` at request time.
+No balance or timing value is configured here. Every gameplay number is read from
+`contracts/game_rules.v1.json` at request time, including the presentation timing the
+clear-time plausibility floor is derived from.
 
 ## Rules that apply here
 

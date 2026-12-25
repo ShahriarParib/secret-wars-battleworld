@@ -1,0 +1,117 @@
+/*
+ * Comic design tokens.
+ *
+ * Every colour, shadow, font and panel shape the UI uses is declared here once, so a
+ * screen never invents its own. The palette is deliberately small: a near-black void, a
+ * darker gutter, cream paper, and four accents that carry meaning (Iron Man red/gold,
+ * arc cyan, Ultron violet/crimson, Doom green).
+ */
+
+:root {
+  /* --- Ink and paper ------------------------------------------------------ */
+  --void: #090b14;
+  --gutter: #05060b;
+  --cream: #f8f4e8;
+  --ink: #05060b;
+  --white: #ffffff;
+
+  /* --- Accents ------------------------------------------------------------ */
+  --iron-red: #c4161c;
+  --iron-red-deep: #7a0d12;
+  --iron-gold: #f2b632;
+  --iron-gold-deep: #a9740f;
+  --arc-cyan: #5fe9ff;
+  --arc-cyan-deep: #0e7f95;
+  --ultron-steel: #93a1b8;
+  --ultron-steel-dark: #4a556b;
+  --ultron-violet: #6c4fd0;
+  --ultron-crimson: #ff3b5c;
+  --doom-green: #7cff6b;
+  --heat-orange: #ff8a1f;
+  --perfect-gold: #ffd24a;
+  --good-green: #4ade80;
+  --miss-red: #f87171;
+
+  /* --- Surfaces ----------------------------------------------------------- */
+  --panel-bg: #12162a;
+  --panel-bg-raised: #1a2040;
+  --panel-border: var(--cream);
+
+  /* --- Type --------------------------------------------------------------- */
+  --font-display: 'Bangers', Impact, 'Haettenschweiler', 'Arial Narrow Bold', sans-serif;
+  --font-body: 'Chakra Petch', 'Arial Narrow', 'Roboto Condensed', system-ui, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+  --text-3xl: clamp(2.75rem, 7vw, 5rem);
+
+  --tracking-wide: 0.12em;
+  --tracking-tight: 0.02em;
+
+  /* --- Space -------------------------------------------------------------- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-8: 3rem;
+
+  /* --- Comic furniture ---------------------------------------------------- */
+  /* Hard ink shadow: no blur, no spread, offset down-right like printed ink. */
+  --ink-shadow: 5px 5px 0 var(--ink);
+  --ink-shadow-sm: 3px 3px 0 var(--ink);
+  --ink-shadow-lg: 8px 8px 0 var(--ink);
+
+  --ink-border: 3px solid var(--ink);
+  --cream-border: 2px solid var(--cream);
+
+  /* Ben-Day halftone: dot pitch and radius, used by the corner decorations. */
+  --halftone-pitch: 9px;
+  --halftone-dot: 2.2px;
+  --halftone-fade: 68%;
+
+  /* Skewed panel silhouettes. The cut corners read as a printed panel, not a card. */
+  --panel-skew: 14px;
+  --clip-panel: polygon(
+    var(--panel-skew) 0,
+    100% 0,
+    100% calc(100% - var(--panel-skew)),
+    calc(100% - var(--panel-skew)) 100%,
+    0 100%,
+    0 var(--panel-skew)
+  );
+  --clip-panel-skew: polygon(
+    var(--panel-skew) 0,
+    100% 0,
+    calc(100% - var(--panel-skew)) 100%,
+    0 100%
+  );
+  --clip-tag: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+
+  /* --- Motion ------------------------------------------------------------- */
+  --ease-snap: cubic-bezier(0.2, 1.4, 0.4, 1);
+  --dur-fast: 120ms;
+  --dur-mid: 240ms;
+
+  /* --- Legacy shell tokens (health panel, error boundary) ------------------ */
+  --color-bg: var(--void);
+  --color-surface: var(--panel-bg);
+  --color-border: var(--cream);
+  --color-text: var(--cream);
+  --color-text-muted: #9aa6c4;
+  --color-accent: var(--iron-gold);
+  --color-ok: var(--good-green);
+  --color-error: var(--miss-red);
+  --font-sans: var(--font-body);
+  --font-size-sm: var(--text-sm);
+  --font-size-lg: var(--text-lg);
+  --space-2: 0.5rem;
+  --space-5: 1.5rem;
+  --space-8: 3rem;
+  --radius-md: 0;
+}

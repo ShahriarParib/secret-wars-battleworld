@@ -18,6 +18,7 @@ export type GameStateId =
   | 'TITLE'
   | 'ROSTER'
   | 'BATTLEWORLD'
+  | 'TRIAL'
   | 'BATTLE_INTRO'
   | 'FIGHT'
   | 'RESULT'
@@ -29,6 +30,7 @@ export const GAME_STATES: readonly GameStateId[] = [
   'TITLE',
   'ROSTER',
   'BATTLEWORLD',
+  'TRIAL',
   'BATTLE_INTRO',
   'FIGHT',
   'RESULT',
@@ -41,12 +43,15 @@ export type GameEvent =
   | { readonly type: 'START' }
   | { readonly type: 'PARTY_CONFIRMED' }
   | { readonly type: 'BATTLE_SELECTED'; readonly villain_id: string }
+  | { readonly type: 'TRIAL_SELECTED'; readonly trial_id: string }
+  | { readonly type: 'TRIAL_DONE' }
   | { readonly type: 'INTRO_DONE' }
   | { readonly type: 'FIGHT_ENDED' }
   | { readonly type: 'WATCH_REPLAY' }
   | { readonly type: 'REPLAY_DONE' }
   | { readonly type: 'SHOW_LEADERBOARD' }
   | { readonly type: 'BACK_TO_TITLE' }
+  | { readonly type: 'BACK_TO_MAP' }
   | { readonly type: 'BACK' }
   | { readonly type: 'FIGHT_ABORTED' };
 
@@ -59,6 +64,8 @@ export interface GameContext {
   readonly rules: GameRules;
   readonly defeated_baron_ids: readonly string[];
   readonly selected_villain_id: string | null;
+  /** The trial the player is inside, or null outside one. */
+  readonly selected_trial_id: string | null;
 }
 
 export interface GameMachine {
@@ -91,7 +98,12 @@ export function createGameMachine(
 ): GameMachine {
   return {
     state: 'TITLE',
-    context: { rules, defeated_baron_ids: [...defeatedBaronIds], selected_villain_id: null },
+    context: {
+      rules,
+      defeated_baron_ids: [...defeatedBaronIds],
+      selected_villain_id: null,
+      selected_trial_id: null,
+    },
     history: ['TITLE'],
   };
 }
@@ -151,8 +163,18 @@ function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefine
       return 'BATTLEWORLD';
     case 'ROSTER::BACK':
       return 'TITLE';
+    case 'TITLE::SHOW_LEADERBOARD':
+      return 'LEADERBOARD';
     case 'BATTLEWORLD::BACK':
       return 'ROSTER';
+    case 'BATTLEWORLD::SHOW_LEADERBOARD':
+      return 'LEADERBOARD';
+    case 'BATTLEWORLD::TRIAL_SELECTED':
+      return 'TRIAL';
+    case 'TRIAL::TRIAL_DONE':
+      return 'BATTLEWORLD';
+    case 'TRIAL::BACK':
+      return 'BATTLEWORLD';
     case 'BATTLE_INTRO::INTRO_DONE':
       return 'FIGHT';
     case 'BATTLE_INTRO::BACK':
@@ -175,6 +197,11 @@ function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefine
       return 'TITLE';
     case 'LEADERBOARD::BACK_TO_TITLE':
       return 'TITLE';
+    // The board can be opened from the title or from the map. `BACK` and `BACK_TO_TITLE`
+    // always land on the title; `BACK_TO_MAP` is the one edge that returns to the map, and
+    // the app only sends it for a board that was opened there.
+    case 'LEADERBOARD::BACK_TO_MAP':
+      return 'BATTLEWORLD';
     default:
       return undefined;
   }
@@ -205,6 +232,10 @@ export function transition(machine: GameMachine, event: GameEvent): GameMachine 
   return {
     ...machine,
     state: next,
+    context:
+      event.type === 'TRIAL_SELECTED'
+        ? { ...machine.context, selected_trial_id: event.trial_id }
+        : machine.context,
     history: [...machine.history, next],
   };
 }
@@ -268,12 +299,15 @@ export function isReachable(from: GameStateId, target: GameStateId): boolean {
 const ALL_EVENTS: readonly GameEvent[] = [
   { type: 'START' },
   { type: 'PARTY_CONFIRMED' },
+  { type: 'TRIAL_SELECTED', trial_id: '' },
+  { type: 'TRIAL_DONE' },
   { type: 'INTRO_DONE' },
   { type: 'FIGHT_ENDED' },
   { type: 'WATCH_REPLAY' },
   { type: 'REPLAY_DONE' },
   { type: 'SHOW_LEADERBOARD' },
   { type: 'BACK_TO_TITLE' },
+  { type: 'BACK_TO_MAP' },
   { type: 'BACK' },
   { type: 'FIGHT_ABORTED' },
 ];
