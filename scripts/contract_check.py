@@ -104,6 +104,10 @@ def check_heroes(rules: dict[str, Any]) -> list[str]:
             numeric_fields = (
                 "power_pct",
                 "cooldown_turns",
+                "charges",
+                "reload_ticks",
+                "level_power_bonus_pct",
+                "max_level",
                 "energy_cost",
                 "energy_gain",
                 "break_pips",
@@ -111,6 +115,20 @@ def check_heroes(rules: dict[str, Any]) -> list[str]:
             for field in numeric_fields:
                 if not isinstance(ability[field], int):
                     errors.append(f"{hero['id']}.{slot}: {field} must be an integer")
+            costs = ability["level_costs"]
+            if len(costs) != ability["max_level"] - 1:
+                errors.append(
+                    f"{hero['id']}.{slot}: level_costs must hold max_level - 1 entries"
+                )
+            if any(not isinstance(cost, int) or cost <= 0 for cost in costs):
+                errors.append(f"{hero['id']}.{slot}: level_costs must be positive integers")
+            if ability["charges"] <= 0 or ability["reload_ticks"] <= 0:
+                errors.append(f"{hero['id']}.{slot}: charges and reload_ticks must be positive")
+        basic, skill, ult = (hero["kit"][slot] for slot in ("basic", "skill", "ult"))
+        if not basic["charges"] > skill["charges"] > ult["charges"]:
+            errors.append(f"{hero['id']}: stronger attacks must carry fewer charges")
+        if not basic["reload_ticks"] < skill["reload_ticks"] < ult["reload_ticks"]:
+            errors.append(f"{hero['id']}: stronger attacks must reload more slowly")
     return errors
 
 
@@ -369,7 +387,9 @@ def check_trials(rules: dict[str, Any]) -> list[str]:
     if arc["rearm_ms"] >= arc["duration_ms"]:
         errors.append(f"{ARC_TRIAL_ID}.arc.rearm_ms must be shorter than duration_ms")
     if arc["max_spin_deg_per_s"] < arc["base_spin_deg_per_s"]:
-        errors.append(f"{ARC_TRIAL_ID}.arc.max_spin_deg_per_s must not be below base_spin_deg_per_s")
+        errors.append(
+            f"{ARC_TRIAL_ID}.arc.max_spin_deg_per_s must not be below base_spin_deg_per_s"
+        )
     if arc["sweet_spot_deg"] * 2 > 360:
         errors.append(f"{ARC_TRIAL_ID}.arc.sweet_spot_deg must leave part of the circle unlit")
     if arc["points_per_good"] > arc["points_per_perfect"]:
@@ -481,7 +501,9 @@ def check_mini_trials(rules: dict[str, Any]) -> list[str]:
                 "base_spin_deg_per_s"
             )
         if sigil["sweet_spot_deg"] * 2 > 360:
-            errors.append("sanctum_sigil_trace.sigil.sweet_spot_deg must leave part of the ring unlit")
+            errors.append(
+                "sanctum_sigil_trace.sigil.sweet_spot_deg must leave part of the ring unlit"
+            )
 
     return errors
 

@@ -10,18 +10,23 @@
  * the fight that follows needs it.
  */
 
-import type { GameRules } from '../engine/rules';
+import type { AbilitySlot, EntrySide, GameRules } from '../engine/rules';
+import { ENTRY_SIDES } from '../engine/rules';
 import type { Progression } from '../engine/progression';
 import {
   canLevelUp,
   heroProgress,
   levelUpCost,
+  roundTasks,
   taskClaimed,
-  taskCount,
-  tasksForHero,
+  taskRoundFor,
   tierForLevel,
+  toolsForFight,
 } from '../engine/progression';
 import styles from './HeroCard.module.css';
+import { heroRigKind } from '../game/vfx/vectorRigs';
+import { RigPortrait } from './RigPortrait';
+import { AttackUpgradeCards } from './AttackUpgradeCards';
 
 export interface HeroCardProps {
   readonly rules: GameRules;
@@ -29,10 +34,19 @@ export interface HeroCardProps {
   readonly heroId: string;
   readonly villainName: string;
   readonly difficultyId: string;
+  /** Which side of the villain the hero enters from. */
+  readonly side: EntrySide;
+  readonly onSide: (side: EntrySide) => void;
   readonly onDifficulty: (difficultyId: string) => void;
   readonly onLevelUp: (heroId: string) => void;
+  readonly onBuyAttackLevel: (heroId: string, slot: AbilitySlot) => void;
+  readonly onStore: () => void;
+  /** Open one task's dedicated mini-game. */
+  readonly onTask: (taskId: string) => void;
   readonly onFight: () => void;
   readonly onBack: () => void;
+  /** The latest task-game result or refusal, shown where the task was opened. */
+  readonly notice: string | null;
 }
 
 export function HeroCard({
@@ -41,10 +55,16 @@ export function HeroCard({
   heroId,
   villainName,
   difficultyId,
+  side,
+  onSide,
   onDifficulty,
   onLevelUp,
+  onBuyAttackLevel,
+  onStore,
+  onTask,
   onFight,
   onBack,
+  notice,
 }: HeroCardProps) {
   const hero = rules.heroes.find((entry) => entry.id === heroId);
   const record = heroProgress(progression, heroId);
@@ -63,7 +83,9 @@ export function HeroCard({
   const stats = hero.tiers.find((entry) => entry.tier === tier) ?? hero.tiers[0];
   const cost = levelUpCost(rules, record.level);
   const affordable = canLevelUp(rules, progression, heroId);
-  const tasks = tasksForHero(rules, heroId);
+  const round = taskRoundFor(rules, progression, heroId);
+  const tasks = roundTasks(rules, round);
+  const loadout = toolsForFight(rules, progression);
 
   return (
     <section className={styles.screen} aria-labelledby="hero-card-heading">
@@ -78,6 +100,26 @@ export function HeroCard({
           {progression.coins} coins
         </p>
       </header>
+
+      {notice !== null && (
+        <p className={styles.notice} role="status" data-testid="hero-card-notice">
+          {notice}
+        </p>
+      )}
+
+      <div className={`comic-panel ${styles.showcase}`}>
+        <RigPortrait kind={heroRigKind(hero.id)} tier={tier} className={styles.portrait} />
+        <div className={styles.showcaseCopy}>
+          <p className="comic-caption">Combat ready</p>
+          <h2 className={styles.cardTitle}>{hero.title}</h2>
+          <p className={styles.statLine}>{hero.tags.join(' · ')}</p>
+          <p className={styles.statLine}>
+            {stats === undefined
+              ? 'Kit calibrated for the domain.'
+              : `HP ${stats.hp} · ATK ${stats.atk} · DEF ${stats.def} · SPD ${stats.spd} · CRIT ${stats.crit}%`}
+          </p>
+        </div>
+      </div>
 
       <div className={styles.columns}>
         <article className={`comic-panel ${styles.card}`}>
@@ -120,6 +162,17 @@ export function HeroCard({
         </article>
 
         <article className={`comic-panel ${styles.card}`}>
+          <h2 className={styles.cardTitle}>Attack levels</h2>
+          <p className={styles.statLine}>Task coins raise one attack at a time.</p>
+          <AttackUpgradeCards
+            rules={rules}
+            progression={progression}
+            heroId={heroId}
+            onBuy={onBuyAttackLevel}
+          />
+        </article>
+
+        <article className={`comic-panel ${styles.card}`}>
           <h2 className={styles.cardTitle}>Kit</h2>
           <ul className={styles.kit}>
             {(['basic', 'skill', 'ult'] as const).map((slot) => {
@@ -141,27 +194,80 @@ export function HeroCard({
         </article>
 
         <article className={`comic-panel ${styles.card}`}>
-          <h2 className={styles.cardTitle}>Tasks</h2>
+          <h2 className={styles.cardTitle}>Task round {round.round}</h2>
+          <p className={styles.statLine}>
+            Clear all {tasks.length} to earn{' '}
+            {rules.progression.task_rounds.round_clear_bonus_coins} coins and{' '}
+            {rules.progression.task_rounds.round_clear_bonus_points} points. The next round
+            deals new tasks.
+          </p>
           {tasks.length === 0 ? (
             <p className={styles.statLine}>No tasks for this hero yet.</p>
           ) : (
-            <ul className={styles.tasks}>
+            <ul className={styles.tasks} data-testid="hero-card-tasks">
               {tasks.map((task) => {
-                const claimed = taskClaimed(progression, task);
+                const claimed = taskClaimed(round, task);
                 return (
                   <li key={task.id} className={claimed ? styles.taskDone : styles.task}>
                     <span className={styles.kitName}>{task.name}</span>
                     <span className={styles.kitMeta}>{task.description}</span>
                     <span className={styles.kitMeta} data-testid={`task-progress-${task.id}`}>
-                      {taskCount(progression, task)} / {task.goal}
-                      {claimed ? ' · claimed' : ` · ${String(task.reward_coins)} coins`}
+                      {claimed ? 'Complete' : `${String(task.reward_coins)} coins`}
                     </span>
+                    {!claimed && (
+                      <button
+                        type="button"
+                        className="comic-button"
+                        onClick={() => {
+                          onTask(task.id);
+                        }}
+                        data-testid={`task-play-${task.id}`}
+                      >
+                        Play task game
+                      </button>
+                    )}
                   </li>
                 );
               })}
             </ul>
           )}
+          <p className={styles.statLine} data-testid="hero-card-loadout">
+            Carrying:{' '}
+            {loadout.length === 0
+              ? 'no tools'
+              : loadout
+                  .map((id) => rules.progression.store.tools.find((tool) => tool.id === id)?.name ?? id)
+                  .join(', ')}
+          </p>
+          <button
+            type="button"
+            className="comic-button comic-button--ghost"
+            onClick={onStore}
+            data-testid="hero-card-store"
+          >
+            Store &amp; upgrades
+          </button>
         </article>
+      </div>
+
+      <div className={styles.difficulty} role="group" aria-label="Entry side">
+        {ENTRY_SIDES.map((entry) => (
+          <button
+            key={entry}
+            type="button"
+            className={styles.threat}
+            aria-pressed={entry === side}
+            onClick={() => {
+              onSide(entry);
+            }}
+            data-testid={`side-${entry}`}
+          >
+            <span className={styles.kitName}>Enter {entry}</span>
+            <span className={styles.kitMeta}>
+              Strikes the villain’s {rules.combat.realtime.entry.entry_attack_part[entry]} on entry
+            </span>
+          </button>
+        ))}
       </div>
 
       <div className={styles.difficulty} role="group" aria-label="Threat level">

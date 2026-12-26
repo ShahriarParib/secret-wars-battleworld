@@ -82,6 +82,8 @@ describe('TitleScreen', () => {
         client={client}
         profileName={profileName}
         profileToken={profileName === null ? null : 'recovery-token'}
+        showRegistration={false}
+        onShowRegistration={vi.fn()}
         onStart={onStart}
         onLeaderboard={onLeaderboard}
       />,
@@ -124,6 +126,17 @@ describe('TitleScreen', () => {
     raf.step(16);
     expect(canvas.contexts.length).toBeGreaterThan(0);
     expect(canvas.contexts[0]?.called('fill')).toBeGreaterThan(0);
+  });
+
+  it('keeps profile recovery out of the main start console until it is opened', () => {
+    renderTitle();
+    const recovery = screen.getByText('Recover an existing profile').closest('details');
+    expect(recovery).not.toHaveAttribute('open');
+
+    fireEvent.click(screen.getByText('Recover an existing profile'));
+    expect(recovery).toHaveAttribute('open');
+    expect(screen.getByLabelText('Recovery token')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore profile' })).toBeDisabled();
   });
 });
 
@@ -217,29 +230,29 @@ describe('DifficultySelect', () => {
 
 describe('BattleworldMap', () => {
   function renderMap(defeatedBaronIds: readonly string[] = [], notice: string | null = null) {
-    const onTrial = vi.fn();
     const onDomain = vi.fn();
     const onLeaderboard = vi.fn();
+    const onStore = vi.fn();
     const onBack = vi.fn();
     render(
       <BattleworldMap
         rules={rules}
         defeatedBaronIds={defeatedBaronIds}
         notice={notice}
-        onTrial={onTrial}
         onDomain={onDomain}
         onLeaderboard={onLeaderboard}
+        onStore={onStore}
         onBack={onBack}
       />,
     );
-    return { onTrial, onDomain, onLeaderboard, onBack };
+    return { onDomain, onLeaderboard, onStore, onBack };
   }
 
-  it('shows every trial, every Baron and the sealed dome', () => {
+  it('shows every Baron and the sealed dome without separate trial cards', () => {
     renderMap();
-    expect(screen.getAllByRole('button', { name: 'Start trial' })).toHaveLength(rules.trials.length);
+    expect(screen.queryByRole('button', { name: 'Start trial' })).not.toBeInTheDocument();
     for (const trial of rules.trials) {
-      expect(screen.getByText(trial.name)).toBeInTheDocument();
+      expect(screen.queryByText(trial.name)).not.toBeInTheDocument();
     }
     for (const baron of rules.villains.filter((villain) => villain.baron)) {
       expect(screen.getByText(baron.name)).toBeInTheDocument();
@@ -260,15 +273,6 @@ describe('BattleworldMap', () => {
     expect(onDomain).toHaveBeenCalledTimes(barons.length);
   });
 
-  it('starts whichever trial was chosen', () => {
-    const { onTrial } = renderMap();
-    for (const trial of rules.trials) {
-      fireEvent.click(screen.getByTestId(`trial-${trial.id}`));
-      expect(onTrial).toHaveBeenCalledWith(trial.id);
-    }
-    expect(onTrial).toHaveBeenCalledTimes(rules.trials.length);
-  });
-
   it('keeps the dome sealed until every Baron has fallen', () => {
     const barons = rules.villains.filter((villain) => villain.baron).map((villain) => villain.id);
     const { rerender } = render(
@@ -276,9 +280,9 @@ describe('BattleworldMap', () => {
         rules={rules}
         defeatedBaronIds={barons.slice(0, 3)}
         notice={null}
-        onTrial={noop}
         onDomain={noop}
         onLeaderboard={noop}
+        onStore={noop}
         onBack={noop}
       />,
     );
@@ -289,9 +293,9 @@ describe('BattleworldMap', () => {
         rules={rules}
         defeatedBaronIds={barons}
         notice={null}
-        onTrial={noop}
         onDomain={noop}
         onLeaderboard={noop}
+        onStore={noop}
         onBack={noop}
       />,
     );

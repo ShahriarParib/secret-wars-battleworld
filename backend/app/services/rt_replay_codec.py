@@ -5,6 +5,12 @@ decisions with the tick each was taken on. It stores no derived state — no hp,
 damage, no PRNG values — so re-running it through :mod:`app.services.rt_engine`
 rebuilds the fight tick for tick. That is what makes a submitted score checkable.
 
+The setup carries everything the engine needs to rebuild the opening state: the seed,
+the hero and the tier it fights at, the side of the villain it entered from, the tools
+it carried in and the upgrades it owns. Every one of those changes what the engine can
+derive, so every one of them is on the wire and the server checks the whole setup
+against the match it opened.
+
 Decoding is strict: a token that is not exactly one of the action shapes is rejected
 rather than guessed at, because a lenient decoder would let a client smuggle in a
 decision the engine never produced.
@@ -16,24 +22,38 @@ import re
 from dataclasses import dataclass
 from typing import Any, Final
 
-RT_REPLAY_VERSION: Final = 2
+RT_REPLAY_VERSION: Final = 5
 RT_REPLAY_PREFIX: Final = "swb-rt"
 ABILITY_SLOTS: Final[tuple[str, ...]] = ("basic", "skill", "ult")
 _SLOT_INDEX: Final[dict[str, int]] = {slot: index for index, slot in enumerate(ABILITY_SLOTS)}
-_AXIS: Final[dict[int, str]] = {-1: "0", 0: "1", 1: "2"}
-_AXIS_BACK: Final[dict[str, int]] = {"0": -1, "1": 0, "2": 1}
+_SIDES: Final[frozenset[str]] = frozenset({"left", "right"})
+
+#: How many ``|``-separated fields an encoded replay carries, prefix included.
+HEADER_FIELDS: Final = 8
 
 _CAST_TOKEN: Final = re.compile(r"^c([012])(?::([a-z][a-z0-9_]*))?$")
-_MOVE_TOKEN: Final = re.compile(r"^m([012])([012])$")
-_DASH_TOKEN: Final = re.compile(r"^d([012])([012])$")
-_TEAM_UP_TOKEN: Final = re.compile(r"^t([a-z0-9_]+)$")
-_SWAP_TOKEN: Final = re.compile(r"^s(\d+)$")
-_HERO_ENTRY: Final = re.compile(r"^([a-z0-9_]+):(\d+)$")
+_TOOL_TOKEN: Final = re.compile(r"^u([a-z][a-z0-9_]*)$")
+_HERO_ENTRY: Final = re.compile(
+    r"^([a-z0-9_]+):(left|right):(\d+):([a-z0-9_+]*):([a-z0-9_+]*):(\d+\.\d+\.\d+)$"
+)
 _ACTION_ENTRY: Final = re.compile(r"^(\d+):(.+)$")
 
 
 class RtReplayError(ValueError):
     """A replay could not be decoded, or does not match the engine."""
+
+
+@dataclass(frozen=True)
+class RtReplayHero:
+    """One hero setup: who fights, from which side, with what."""
+
+    hero_id: str
+    side: str
+    tier: int
+    tools: tuple[str, ...]
+    upgrades: tuple[str, ...]
+    #: Authorized attack levels in basic, skill, ult order.
+    attack_levels: tuple[int, int, int] = (1, 1, 1)
 
 
 @dataclass(frozen=True)
@@ -44,7 +64,7 @@ class RtReplaySetup:
     villain_id: str
     difficulty_id: str
     seed: int
-    heroes: tuple[tuple[str, int], ...]
+    heroes: tuple[RtReplayHero, ...]
 
 
 @dataclass(frozen=True)
@@ -57,9 +77,17 @@ class RtReplay:
     actions: tuple[dict[str, Any], ...]
 
 
+def _split_ids(text: str) -> tuple[str, ...]:
+    return tuple(text.split("+")) if text else ()
+
+
 def encode_rt_replay(replay: RtReplay) -> str:
     """Encode a replay as the browser's compact single line."""
-    heroes = ",".join(f"{hero_id}:{tier}" for hero_id, tier in replay.setup.heroes)
+    heroes = ",".join(
+        f"{hero.hero_id}:{hero.side}:{hero.tier}:{'+'.join(hero.tools)}:"
+        f"{'+'.join(hero.upgrades)}:{'.'.join(str(level) for level in hero.attack_levels)}"
+        for hero in replay.setup.heroes
+    )
     actions = ",".join(
         f"{action['tick']}:{_encode_action(action['action'])}" for action in replay.actions
     )
@@ -79,10 +107,15 @@ def encode_rt_replay(replay: RtReplay) -> str:
 
 def _encode_action(action: dict[str, Any]) -> str:
     kind = action["kind"]
-    if kind == "guard":
-        return "g"
     if kind == "phase_complete":
         return "p"
+    if kind == "jump":
+        return "j"
+    if kind == "crouch":
+        active = action["active"]
+        if not isinstance(active, bool):
+            raise RtReplayError("crouch.active must be a boolean")
+        return "k1" if active else "k0"
     if kind == "cast":
         slot = action["slot"]
         if slot not in _SLOT_INDEX:
@@ -90,22 +123,18 @@ def _encode_action(action: dict[str, Any]) -> str:
         token = f"c{_SLOT_INDEX[slot]}"
         part = action.get("part")
         return token if part is None else f"{token}:{part}"
-    if kind == "move":
-        return f"m{_AXIS[action['dx']]}{_AXIS[action['dy']]}"
-    if kind == "dash":
-        return f"d{_AXIS[action['dx']]}{_AXIS[action['dy']]}"
-    if kind == "team_up":
-        return f"t{action['synergy_id']}"
-    if kind == "swap":
-        return f"s{action['hero']}"
+    if kind == "tool":
+        return f"u{action['tool_id']}"
     raise RtReplayError(f"unknown action kind {kind!r}")
 
 
 def _decode_action(token: str) -> dict[str, Any]:
-    if token == "g":
-        return {"kind": "guard"}
     if token == "p":
         return {"kind": "phase_complete"}
+    if token == "j":
+        return {"kind": "jump"}
+    if token in ("k0", "k1"):
+        return {"kind": "crouch", "active": token == "k1"}
 
     cast = _CAST_TOKEN.match(token)
     if cast is not None:
@@ -114,38 +143,33 @@ def _decode_action(token: str) -> dict[str, Any]:
             action["part"] = cast.group(2)
         return action
 
-    move = _MOVE_TOKEN.match(token)
-    if move is not None:
-        return {
-            "kind": "move",
-            "dx": _AXIS_BACK[move.group(1)],
-            "dy": _AXIS_BACK[move.group(2)],
-        }
-
-    dash = _DASH_TOKEN.match(token)
-    if dash is not None:
-        return {
-            "kind": "dash",
-            "dx": _AXIS_BACK[dash.group(1)],
-            "dy": _AXIS_BACK[dash.group(2)],
-        }
-
-    team_up = _TEAM_UP_TOKEN.match(token)
-    if team_up is not None:
-        return {"kind": "team_up", "synergy_id": team_up.group(1)}
-
-    swap = _SWAP_TOKEN.match(token)
-    if swap is not None:
-        return {"kind": "swap", "hero": int(swap.group(1))}
+    tool = _TOOL_TOKEN.match(token)
+    if tool is not None:
+        return {"kind": "tool", "tool_id": tool.group(1)}
 
     raise RtReplayError(f"bad action token {token}")
+
+
+def _decode_hero(entry: str) -> RtReplayHero:
+    match = _HERO_ENTRY.match(entry)
+    if match is None:
+        raise RtReplayError(f"bad hero entry {entry}")
+    basic, skill, ult = (int(level) for level in match.group(6).split("."))
+    return RtReplayHero(
+        hero_id=match.group(1),
+        side=match.group(2),
+        tier=int(match.group(3)),
+        tools=_split_ids(match.group(4)),
+        upgrades=_split_ids(match.group(5)),
+        attack_levels=(basic, skill, ult),
+    )
 
 
 def decode_rt_replay(text: str) -> RtReplay:
     """Decode a line produced by the browser's ``encodeRtReplay``."""
     parts = text.split("|")
-    if len(parts) != 8:
-        raise RtReplayError(f"expected 8 fields, got {len(parts)}")
+    if len(parts) != HEADER_FIELDS:
+        raise RtReplayError(f"expected {HEADER_FIELDS} fields, got {len(parts)}")
 
     (
         prefix,
@@ -168,12 +192,7 @@ def decode_rt_replay(text: str) -> RtReplay:
     if ticks < 0:
         raise RtReplayError(f"bad tick count {ticks_text}")
 
-    heroes: list[tuple[str, int]] = []
-    for entry in heroes_text.split(","):
-        match = _HERO_ENTRY.match(entry)
-        if match is None:
-            raise RtReplayError(f"bad hero entry {entry}")
-        heroes.append((match.group(1), int(match.group(2))))
+    heroes = tuple(_decode_hero(entry) for entry in heroes_text.split(","))
 
     actions: list[dict[str, Any]] = []
     if actions_text:
@@ -195,8 +214,21 @@ def decode_rt_replay(text: str) -> RtReplay:
             villain_id=villain_id,
             difficulty_id=difficulty_id,
             seed=seed,
-            heroes=tuple(heroes),
+            heroes=heroes,
         ),
         ticks=ticks,
         actions=tuple(actions),
     )
+
+
+__all__ = [
+    "HEADER_FIELDS",
+    "RT_REPLAY_PREFIX",
+    "RT_REPLAY_VERSION",
+    "RtReplay",
+    "RtReplayError",
+    "RtReplayHero",
+    "RtReplaySetup",
+    "decode_rt_replay",
+    "encode_rt_replay",
+]

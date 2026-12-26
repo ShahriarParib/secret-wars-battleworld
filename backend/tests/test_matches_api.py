@@ -129,7 +129,7 @@ async def test_start_opens_a_match_and_issues_a_token(client: AsyncClient) -> No
 
     assert uuid.UUID(body["match_id"])
     assert 0 <= body["seed"] <= 0xFFFFFFFF
-    assert body["rules_version"] == "1.0.0"
+    assert body["rules_version"] == "1.4.0"
     assert body["session_token"].startswith("swb1.")
     assert body["expires_at"]
 
@@ -213,7 +213,7 @@ async def test_start_allows_doom_after_four_barons(
 
     body = await _start(client, headers, villain_id="god_emperor_doom")
 
-    assert body["rules_version"] == "1.0.0"
+    assert body["rules_version"] == "1.4.0"
 
 
 async def test_start_persists_an_in_progress_match(

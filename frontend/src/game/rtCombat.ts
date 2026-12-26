@@ -1,5 +1,5 @@
 /**
- * The real-time combat presenter: free movement, dash, guard and cooldown abilities over
+ * The duel presenter: one hero in a fixed entry zone, one villain on its own clock, over
  * the fixed-tick engine.
  *
  * The engine decides everything. This module decides *when* a decision is offered and *how*
@@ -19,11 +19,13 @@
 import type { RtAction, RtEvent, RtHeroSetup, RtState } from '../engine/realtimeEngine';
 import {
   canCast,
-  canDash,
-  canGuard,
+  canCrouch,
+  canJump,
+  canUseTool,
   createRtFight,
-  fieldHero,
   rtAbilityFor,
+  rtAbilityPower,
+  rtToolFor,
   rtTurnsTaken,
   scoreRtFight,
   stepRt,
@@ -36,9 +38,9 @@ import {
   finishRtReplay,
   rtSetupFromState,
 } from '../engine/rtReplay';
-import type { AbilitySlot, GameRules, Rank } from '../engine/rules';
+import type { AbilitySlot, EntrySide, GameRules, Rank, StoreItem } from '../engine/rules';
 import { ABILITY_SLOTS, findBodyPart } from '../engine/rules';
-import type { SoundEngine } from '../audio/soundEngine';
+import type { SoundEngine, SoundName } from '../audio/soundEngine';
 import type { OnomatopoeiaWord, RigAction, RigPose } from './vfx/vectorRigs';
 import { RIG_PALETTE, VfxDirector } from './vfx/vectorRigs';
 import type { RtVisual } from './rtStage';
@@ -51,25 +53,48 @@ import {
   villainPlacement,
 } from './rtStage';
 
-/** What a real-time fight needs before it can start. */
+/** What a duel needs before it can start. */
 export interface RtSetup {
   readonly villainId: string;
   readonly difficultyId: string;
-  /** Exactly one hero fights; the flow never offers more. */
+  /** Exactly one hero fights. */
   readonly heroId: string;
   readonly heroTier: number;
+  /** Which side of the villain the hero enters from. */
+  readonly side: EntrySide;
+  /** Consumable tools carried into the fight. */
+  readonly tools: readonly string[];
+  /** Permanent upgrades the hero owns. */
+  readonly upgrades: readonly string[];
+  /** Authorized level of each attack slot. Omitted slots default to level one. */
+  readonly attackLevels?: Readonly<Partial<Record<AbilitySlot, number>>>;
   readonly seed: number;
 }
 
 export interface RtSkillButton {
   readonly slot: AbilitySlot;
   readonly name: string;
+  readonly archetype: string;
   readonly power_pct: number;
   readonly energy_cost: number;
   readonly energy_gain: number;
   readonly break_pips: number;
-  /** Ticks until the slot is usable again. */
-  readonly cooldown: number;
+  readonly level: number;
+  readonly charges: number;
+  readonly max_charges: number;
+  /** Ticks remaining on a whole-magazine reload. */
+  readonly reload_ticks: number;
+  readonly reload_total: number;
+  readonly waiting_reason: string | null;
+  readonly selected: boolean;
+  readonly enabled: boolean;
+}
+
+/** A tool the hero carried in and can still spend. */
+export interface RtToolButton {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
   readonly enabled: boolean;
 }
 
@@ -90,18 +115,34 @@ export interface RtResult {
   readonly durationMs: number;
   readonly replay: string;
   readonly dodges: number;
-  readonly guards: number;
+  readonly jumps: number;
+  readonly crouches: number;
   /** Abilities the hero fired during the fight, counted from the accepted replay actions. */
   readonly casts: number;
+  /** Whether the hero won without taking any damage. */
+  readonly perfect: boolean;
+  /** Whether the contract's entry strike landed. */
+  readonly entryAttack: boolean;
 }
 
 /** The immutable snapshot the screen renders. */
 export interface RtView {
   readonly state: RtState;
   readonly buttons: readonly RtSkillButton[];
+  readonly tools: readonly RtToolButton[];
   readonly parts: readonly RtAimPart[];
   readonly banner: string | null;
+  /** What the villain is winding up, in the words the player should act on. */
+  readonly incoming: {
+    readonly kind: string;
+    readonly posture: 'jump' | 'crouch' | 'none';
+    readonly ticksLeft: number;
+    readonly totalTicks: number;
+  } | null;
   readonly aimedPartId: string | null;
+  /** Consecutive hits the hero has landed without being hit. */
+  readonly combo: number;
+  readonly bestCombo: number;
   readonly visuals: readonly RtVisual[];
   readonly heroPose: RigPose;
   readonly villainPose: RigPose;
@@ -126,6 +167,27 @@ interface LiveVisual {
   readonly startedTick: number;
 }
 
+/** How long a cast pressed during a lock stays armed, in ticks. */
+const CAST_BUFFER_TICKS = 24;
+
+/** Comic and audio treatment for every contract attack. */
+const ATTACK_TREATMENTS: Readonly<
+  Record<string, { readonly word: OnomatopoeiaWord; readonly sound: SoundName; readonly pitch: number }>
+> = {
+  repulsor_burst: { word: 'ZAP-POW!', sound: 'repulsor', pitch: 0 },
+  unibeam: { word: 'BZZZAM!', sound: 'repulsor', pitch: -5 },
+  charged_repulsor: { word: 'KRA-KOOM!', sound: 'explosion', pitch: 4 },
+  shield_bash: { word: 'CLANG!', sound: 'impact', pitch: 2 },
+  vibranium_ricochet: { word: 'RIK-RIK-RIK!', sound: 'perfect', pitch: 5 },
+  aegis_counter: { word: 'KA-CHUNK!', sound: 'impact', pitch: -3 },
+  stormbreaker_cleave: { word: 'KRA-KOOM!', sound: 'explosion', pitch: -2 },
+  thunder_caller: { word: 'KRAK-AK-AK!', sound: 'explosion', pitch: 7 },
+  bifrost_forge_surge: { word: 'BIFROST-BOOM!', sound: 'explosion', pitch: 12 },
+  bolt_of_balthakk: { word: 'FZZT!', sound: 'repulsor', pitch: 9 },
+  astral_portals: { word: 'WHORL!', sound: 'good', pitch: -7 },
+  eye_of_agamotto: { word: 'TICK-TOCK!', sound: 'perfect', pitch: -12 },
+};
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -148,6 +210,7 @@ export class RtCombat {
   private carryMs = 0;
   private visuals: LiveVisual[] = [];
   private aimedPartId: string | null = null;
+  private selectedSlot: AbilitySlot = 'basic';
   private banner: string | null;
   private heroAction: RigAction = 'idle';
   private heroActionTicks = 0;
@@ -156,7 +219,11 @@ export class RtCombat {
   private heroFlash = 0;
   private villainFlash = 0;
   private transitionTicks = 0;
-  private held: { readonly dx: -1 | 0 | 1; readonly dy: -1 | 0 | 1 } = { dx: 0, dy: 0 };
+  private combo = 0;
+  private bestCombo = 0;
+  private bufferedCast: { readonly slot: AbilitySlot; readonly expiresTick: number } | null = null;
+  /** The attack that most recently landed, so its damage popup keeps its treatment. */
+  private landedAbilityId: string | null = null;
   private result: RtResult | null = null;
   private readonly listeners = new Set<(view: RtView) => void>();
 
@@ -180,7 +247,18 @@ export class RtCombat {
         replay.setup.seed,
       );
     } else {
-      this.heroSetup = [{ hero_id: options.setup.heroId, tier: options.setup.heroTier }];
+      this.heroSetup = [
+        {
+          hero_id: options.setup.heroId,
+          tier: options.setup.heroTier,
+          side: options.setup.side,
+          tools: [...options.setup.tools],
+          upgrades: [...options.setup.upgrades],
+          ...(options.setup.attackLevels === undefined
+            ? {}
+            : { attack_levels: { ...options.setup.attackLevels } }),
+        },
+      ];
       this.playbackActions = new Map();
       this.state = createRtFight(
         options.rules,
@@ -192,7 +270,7 @@ export class RtCombat {
       this.replay = createRtReplay(rtSetupFromState(options.rules, this.state, this.heroSetup));
     }
     this.tickMs = 1000 / options.rules.game.tick_rate_hz;
-    this.banner = `${this.state.villain.name} blocks the way`;
+    this.banner = `Entering from the ${this.state.hero.side}`;
   }
 
   /** Group a replay's actions by the tick they were taken on. */
@@ -243,36 +321,22 @@ export class RtCombat {
 
   // --- Player input --------------------------------------------------------
 
-  /**
-   * Hold a movement direction. Only a change is recorded: the engine keeps the direction
-   * until the next `move` action, so a held key costs one replay action, not one per tick.
-   */
-  setMove(dx: -1 | 0 | 1, dy: -1 | 0 | 1): boolean {
-    if (this.playback || this.result !== null || (dx === this.held.dx && dy === this.held.dy)) {
+  /** Jump. Being airborne is what avoids a slam or a volley. */
+  jump(): boolean {
+    if (this.playback || this.result !== null || !canJump(this.state)) {
       return false;
     }
-    this.held = { dx, dy };
-    this.pending.push({ kind: 'move', dx, dy });
+    this.pending.push({ kind: 'jump' });
+    this.sound?.play('ui', { pitch: 9 });
     return true;
   }
 
-  /** Dash along a direction. The engine grants the i-frames. */
-  dash(dx: -1 | 0 | 1, dy: -1 | 0 | 1): boolean {
-    if (this.playback || this.result !== null || !canDash(this.state)) {
+  /** Hold or release a crouch. Crouching is what goes under a beam. */
+  crouch(active: boolean): boolean {
+    if (this.playback || this.result !== null || !canCrouch(this.state, active)) {
       return false;
     }
-    this.pending.push({ kind: 'dash', dx, dy });
-    this.sound?.play('ui', { pitch: 5 });
-    return true;
-  }
-
-  /** Raise a guard. */
-  guard(): boolean {
-    if (this.playback || this.result !== null || !canGuard(this.state)) {
-      return false;
-    }
-    this.pending.push({ kind: 'guard' });
-    this.sound?.play('impact', { intensity: 0.4, pitch: 8 });
+    this.pending.push({ kind: 'crouch', active });
     return true;
   }
 
@@ -293,20 +357,52 @@ export class RtCombat {
     return true;
   }
 
-  /** Fire the field hero's ability in a slot. */
-  cast(slot: AbilitySlot): boolean {
-    if (this.playback || this.result !== null || !canCast(this.state, slot)) {
+  /** Choose which attack Enter will fire. Selection never queues an engine action. */
+  select(slot: AbilitySlot): boolean {
+    if (this.playback || this.result !== null) {
       return false;
     }
+    this.selectedSlot = slot;
+    this.emit();
+    return true;
+  }
+
+  /** The attack currently selected in the bottom bar. */
+  get selected(): AbilitySlot {
+    return this.selectedSlot;
+  }
+
+  /** Fire the hero's ability in a slot. */
+  cast(slot: AbilitySlot): boolean {
+    if (this.playback || this.result !== null || this.state.status !== 'ongoing') {
+      return false;
+    }
+    if (!canCast(this.state, slot)) {
+      // A press that lands during a lock is remembered briefly, so the hero fires the
+      // instant the lock opens instead of dropping the player's input.
+      this.bufferedCast = { slot, expiresTick: this.ticks + CAST_BUFFER_TICKS };
+      this.sound?.play('ui', { pitch: 2, intensity: 0.5 });
+      return true;
+    }
+    this.queueCast(slot);
+    return true;
+  }
+
+  private queueCast(slot: AbilitySlot): void {
     this.pending.push(
       this.aimedPartId === null
         ? { kind: 'cast', slot }
         : { kind: 'cast', slot, part: this.aimedPartId },
     );
-    this.sound?.play('repulsor', {
-      intensity: slot === 'ult' ? 1 : 0.7,
-      pitch: slot === 'ult' ? 2 : 0,
-    });
+  }
+
+  /** Spend one of the tools the hero carried in. */
+  useTool(toolId: string): boolean {
+    if (this.playback || this.result !== null || !canUseTool(this.state, toolId)) {
+      return false;
+    }
+    this.pending.push({ kind: 'tool', tool_id: toolId });
+    this.sound?.play('perfect', { intensity: 0.6 });
     return true;
   }
 
@@ -342,23 +438,27 @@ export class RtCombat {
     }
 
     const tick = this.state.tick;
+    const buffered = this.bufferedCast;
+    if (buffered !== null) {
+      this.bufferedCast = null;
+      if (tick <= buffered.expiresTick && canCast(this.state, buffered.slot)) {
+        this.queueCast(buffered.slot);
+      }
+    }
     let actions: readonly RtAction[];
     if (this.playback) {
       actions = this.playbackActions.get(tick) ?? [];
-      for (const action of actions) {
-        if (action.kind === 'cast') {
-          this.casts += 1;
-        }
-      }
     } else {
       const queued = this.pending;
       this.pending = [];
       actions = queued;
       for (const action of queued) {
         this.replay = appendRtAction(this.replay, tick, action);
-        if (action.kind === 'cast') {
-          this.casts += 1;
-        }
+      }
+    }
+    for (const action of actions) {
+      if (action.kind === 'cast') {
+        this.casts += 1;
       }
     }
 
@@ -367,6 +467,12 @@ export class RtCombat {
     this.ticks += 1;
     this.heroActionTicks += 1;
     this.villainActionTicks += 1;
+    if (this.heroActionTicks * this.tickMs >= this.rules.timing.stage.hero_strike_ms) {
+      this.heroAction = 'idle';
+    }
+    if (this.villainActionTicks * this.tickMs >= this.rules.timing.stage.villain_strike_ms) {
+      this.villainAction = 'idle';
+    }
     this.heroFlash = Math.max(0, this.heroFlash - this.tickMs / 260);
     this.villainFlash = Math.max(0, this.villainFlash - this.tickMs / 260);
 
@@ -417,8 +523,11 @@ export class RtCombat {
       durationMs: Math.round(this.ticks * this.tickMs),
       replay: encodeRtReplay(this.replay),
       dodges: this.state.dodges,
-      guards: this.state.guards,
+      jumps: this.state.jumps,
+      crouches: this.state.crouches,
       casts: this.casts,
+      perfect: won && !this.state.damage_taken,
+      entryAttack: !this.state.entry_attack_pending,
     };
     this.banner = won ? 'VICTORY' : 'DEFEATED';
     this.heroAction = won ? 'charge' : 'ko';
@@ -452,24 +561,49 @@ export class RtCombat {
     for (const event of events) {
       switch (event.type) {
         case 'cast': {
-          const hero = fieldHero(this.state);
+          const hero = this.state.hero;
           const slot = this.slotOfAbility(event.ability_id);
+          const ability = rtAbilityFor(hero, slot, this.rules);
+          const treatment = ATTACK_TREATMENTS[ability.id];
+          const level = hero.attack_levels[slot];
+          this.landedAbilityId = ability.id;
+          this.sound?.play(treatment?.sound ?? 'repulsor', {
+            intensity: Math.min(1, 0.65 + level * 0.07),
+            pitch: (treatment?.pitch ?? 0) + level - 1,
+          });
           this.pushVisual({
             kind: 'hero_shot',
             from: heroMuzzle(this.state),
             to: partPoint(this.state, this.villainPose(), event.part_id),
             elapsed: 0,
-            total: this.rules.combat.realtime.projectile.hero_travel_ticks,
+            total: ability.travel_ticks,
             colour: heroEnergyColour(hero.hero_id),
+            archetype: event.archetype,
+            heroId: hero.hero_id,
+            abilityId: ability.id,
+            level,
           });
-          this.heroAction = slot === 'ult' ? 'charge' : 'strike';
+          this.heroAction = 'strike';
           this.heroActionTicks = 0;
-          this.banner = rtAbilityFor(hero, slot, this.rules).name;
+          this.banner = ability.name;
+          break;
+        }
+        case 'entry_attack_landed': {
+          this.heroAction = 'strike';
+          this.heroActionTicks = 0;
+          this.banner = `Entry strike — ${event.side} side`;
+          break;
+        }
+        case 'tool_used': {
+          this.heroAction = 'charge';
+          this.heroActionTicks = 0;
+          this.banner = rtToolFor(this.state, event.tool_id)?.name ?? 'Tool';
           break;
         }
         case 'ability_landed': {
-          const hero = fieldHero(this.state);
+          const hero = this.state.hero;
           const target = villainPlacement(this.state);
+          const slot = this.slotOfAbility(event.ability_id);
           this.pushVisual({
             kind: 'impact',
             from: { x: target.x, y: target.y - 160 },
@@ -477,6 +611,9 @@ export class RtCombat {
             elapsed: 0,
             total: 18,
             colour: heroEnergyColour(hero.hero_id),
+            heroId: hero.hero_id,
+            abilityId: event.ability_id,
+            level: hero.attack_levels[slot],
           });
           break;
         }
@@ -487,7 +624,7 @@ export class RtCombat {
         case 'telegraph_started': {
           this.villainAction = 'charge';
           this.villainActionTicks = 0;
-          this.banner = event.kind === 'beam' ? 'GUARD THE BEAM!' : 'DODGE!';
+          this.banner = this.incomingWord(event.kind);
           break;
         }
         case 'villain_projectile_launched': {
@@ -505,39 +642,46 @@ export class RtCombat {
           break;
         }
         case 'attack_landed': {
-          const telegraph = this.state.telegraph;
           this.villainAction = 'strike';
           this.villainActionTicks = 0;
           this.sound?.play('impact', { intensity: 0.9 });
+          const target = arenaToStage(event.x, event.y);
           this.pushVisual({
-            kind: telegraph?.kind === 'beam' ? 'slash' : 'impact',
-            from: telegraph === null
-              ? villainPlacement(this.state)
-              : arenaToStage(telegraph.x, telegraph.y),
+            kind: event.kind === 'beam' ? 'slash' : 'impact',
+            from: villainPlacement(this.state),
             to: heroPlacement(this.state),
             elapsed: 0,
             total: 20,
             colour: RIG_PALETTE.ultronCrimson,
           });
+          if (event.kind !== 'beam') {
+            this.pushVisual({
+              kind: 'impact',
+              from: target,
+              to: target,
+              elapsed: 0,
+              total: 20,
+              colour: RIG_PALETTE.ultronCrimson,
+            });
+          }
           this.vfx.shake(1.1);
           break;
         }
         case 'dodged': {
           const placement = heroPlacement(this.state);
           this.vfx.word(placement.x, placement.y - 240, 'CLANG!');
-          this.banner = 'DODGED';
-          break;
-        }
-        case 'guarded': {
-          const placement = heroPlacement(this.state);
-          this.vfx.damage(placement.x, placement.y - 200, event.amount, { blocked: true });
+          this.vfx.hitstop(false);
+          this.vfx.shake(0.45);
+          this.sound?.play('perfect', { intensity: 0.7, pitch: Math.min(12, this.combo) });
+          this.banner = event.reason === 'jump' ? 'JUMPED IT' : 'DUCKED IT';
           break;
         }
         case 'armor_broken': {
           const placement = villainPlacement(this.state);
-          this.vfx.word(placement.x, placement.y - 300, 'CRAAACK!');
+          const clearSide = this.state.hero.x <= placement.x ? -1 : 1;
+          this.vfx.word(placement.x + clearSide * 190, placement.y - 40, 'CRAAACK!');
           this.vfx.shake(1.6);
-          this.banner = 'ARMOR BROKEN';
+          this.banner = 'ARMOR BROKEN — IT STILL ATTACKS';
           break;
         }
         case 'overload_started': {
@@ -553,8 +697,8 @@ export class RtCombat {
           this.vfx.damage(placement.x, placement.y - 180, event.amount, { heal: true });
           break;
         }
-        case 'dash_started': {
-          this.heroAction = 'strike';
+        case 'jump_started': {
+          this.heroAction = 'jump';
           this.heroActionTicks = 0;
           break;
         }
@@ -564,6 +708,18 @@ export class RtCombat {
     }
   }
 
+  /** The posture the contract names for an attack kind, in the words the screen shows. */
+  private incomingWord(kind: string): string {
+    const postures = this.rules.combat.realtime.postures;
+    if (postures.jump_avoids.includes(kind as never)) {
+      return 'JUMP!';
+    }
+    if (postures.crouch_avoids.includes(kind as never)) {
+      return 'CROUCH!';
+    }
+    return 'INCOMING!';
+  }
+
   private presentDamage(event: Extract<RtEvent, { readonly type: 'damage_dealt' }>): void {
     const toVillain = event.target_id === this.state.villain.id;
     const point = toVillain
@@ -571,14 +727,27 @@ export class RtCombat {
         ? villainPlacement(this.state)
         : partPoint(this.state, this.villainPose(), event.body_part)
       : heroPlacement(this.state);
-    const y = point.y - 170;
+    const y = point.y - 20;
 
     if (event.amount > 0) {
+      if (toVillain) {
+        this.combo += 1;
+        this.bestCombo = Math.max(this.bestCombo, this.combo);
+        this.sound?.play('impact', { intensity: 0.75, pitch: Math.min(12, this.combo - 1) });
+      } else {
+        this.combo = 0;
+      }
       this.vfx.damage(point.x, y, event.amount, { crit: event.crit });
       this.vfx.hitstop(event.crit);
       this.vfx.shake(event.crit ? 1.4 : 0.8);
-      const word: OnomatopoeiaWord = event.crit ? 'CRAAACK!' : 'ZAP-POW!';
-      this.vfx.word(point.x, y - 90, word);
+      const treatment =
+        toVillain && this.landedAbilityId !== null
+          ? ATTACK_TREATMENTS[this.landedAbilityId]
+          : undefined;
+      const word: OnomatopoeiaWord = event.crit ? 'CRAAACK!' : (treatment?.word ?? 'ZAP-POW!');
+      // Keep impact text beside the target instead of stacking it over the villain's face.
+      const clearSide = toVillain ? (this.state.hero.x <= point.x ? -1 : 1) : 1;
+      this.vfx.word(point.x + clearSide * 190, y - 50, word);
       if (toVillain) {
         this.villainFlash = 1;
         this.villainAction = 'hit';
@@ -596,7 +765,7 @@ export class RtCombat {
 
   /** The slot an ability id came from, for the banner. Falls back to the basic slot. */
   private slotOfAbility(abilityId: string): AbilitySlot {
-    const hero = fieldHero(this.state);
+    const hero = this.state.hero;
     for (const slot of ABILITY_SLOTS) {
       if (rtAbilityFor(hero, slot, this.rules).id === abilityId) {
         return slot;
@@ -608,10 +777,14 @@ export class RtCombat {
   // --- Views ---------------------------------------------------------------
 
   private heroPose(): RigPose {
-    const hero = fieldHero(this.state);
+    const hero = this.state.hero;
+    const jumping = hero.jump_ticks > 0;
+    const jumpTicks = this.rules.combat.realtime.hero.jump_ticks;
     return {
-      action: hero.hp <= 0 ? 'ko' : this.heroAction,
-      progress: clamp01((this.heroActionTicks * this.tickMs) / this.rules.timing.stage.hero_strike_ms),
+      action: hero.hp <= 0 ? 'ko' : jumping ? 'jump' : hero.crouching ? 'crouch' : this.heroAction,
+      progress: jumping
+        ? clamp01(1 - hero.jump_ticks / jumpTicks)
+        : clamp01((this.heroActionTicks * this.tickMs) / this.rules.timing.stage.hero_strike_ms),
       time: (this.ticks * this.tickMs) / 1000,
       tier: hero.tier,
       flash: this.heroFlash,
@@ -641,26 +814,92 @@ export class RtCombat {
     return live;
   }
 
+  /** What the villain is winding up right now, and the posture that avoids it. */
+  private incoming(): RtView['incoming'] {
+    const telegraph = this.state.telegraph;
+    if (telegraph === null) {
+      return null;
+    }
+    const timing = {
+      kind: telegraph.kind,
+      ticksLeft: telegraph.ticks_left,
+      totalTicks: telegraph.total_ticks,
+    };
+    if (telegraph.unblockable) {
+      return { ...timing, posture: 'none' };
+    }
+    const postures = this.rules.combat.realtime.postures;
+    if (postures.jump_avoids.includes(telegraph.kind)) {
+      return { ...timing, posture: 'jump' };
+    }
+    if (postures.crouch_avoids.includes(telegraph.kind)) {
+      return { ...timing, posture: 'crouch' };
+    }
+    return { ...timing, posture: 'none' };
+  }
+
+  /** Why Enter cannot fire this slot now, in the words the attack card should show. */
+  private waitingReason(slot: AbilitySlot): string | null {
+    const hero = this.state.hero;
+    const ability = rtAbilityFor(hero, slot, this.rules);
+    if (this.state.status !== 'ongoing') {
+      return 'Fight over';
+    }
+    if (hero.cooldowns[slot] > 0) {
+      return `Reloading · ${String(hero.cooldowns[slot])} ticks`;
+    }
+    if (hero.charges[slot] <= 0) {
+      return 'Empty';
+    }
+    if (hero.cast_lock > 0) {
+      return `Cast lock · ${String(hero.cast_lock)} ticks`;
+    }
+    if (hero.energy < ability.energy_cost) {
+      return `Needs ${String(ability.energy_cost)} energy`;
+    }
+    return null;
+  }
+
   /** The immutable snapshot the UI renders. */
   view(): RtView {
-    const hero = fieldHero(this.state);
+    const hero = this.state.hero;
     const buttons: RtSkillButton[] = ABILITY_SLOTS.map((slot) => {
       const ability = rtAbilityFor(hero, slot, this.rules);
       return {
         slot,
         name: ability.name,
-        power_pct: ability.power_pct,
+        archetype: ability.archetype,
+        power_pct: rtAbilityPower(hero, ability, slot),
         energy_cost: ability.energy_cost,
         energy_gain: ability.energy_gain,
         break_pips: ability.break_pips,
-        cooldown: hero.cooldowns[slot],
+        level: hero.attack_levels[slot],
+        charges: hero.charges[slot],
+        max_charges: ability.charges,
+        reload_ticks: hero.cooldowns[slot],
+        reload_total: ability.reload_ticks,
+        waiting_reason: this.waitingReason(slot),
+        selected: slot === this.selectedSlot,
         enabled: canCast(this.state, slot),
       };
     });
 
+    // A spent tool is gone from the hero's carried list, so the screen only ever offers
+    // what is still in hand.
+    const tools: RtToolButton[] = this.state.hero.tools
+      .map((toolId) => this.rules.progression.store.tools.find((tool) => tool.id === toolId))
+      .filter((tool): tool is StoreItem => tool !== undefined)
+      .map((tool) => ({
+        id: tool.id,
+        name: tool.name,
+        description: tool.description,
+        enabled: canUseTool(this.state, tool.id),
+      }));
+
     return {
       state: this.state,
       buttons,
+      tools,
       parts: this.rules.combat.body_parts.parts.map((part) => ({
         id: part.id,
         name: part.name,
@@ -669,7 +908,10 @@ export class RtCombat {
         selected: part.id === this.aimedPartId,
       })),
       banner: this.banner,
+      incoming: this.incoming(),
       aimedPartId: this.aimedPartId,
+      combo: this.combo,
+      bestCombo: this.bestCombo,
       visuals: this.liveVisuals(),
       heroPose: this.heroPose(),
       villainPose: this.villainPose(),

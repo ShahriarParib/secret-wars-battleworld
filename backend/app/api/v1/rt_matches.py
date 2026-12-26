@@ -57,10 +57,19 @@ ProgressionRepo = Annotated[SqlProgressionRepository, Depends(get_progression_re
 
 
 class HeroSetup(BaseModel):
-    """One hero and the tier it fights at."""
+    """One hero, the tier it fights at, and what it brings."""
 
     hero_id: str = Field(min_length=1, max_length=64)
     tier: int = Field(ge=0, le=3)
+    #: Which side of the villain the hero enters from.
+    side: str = Field(default="left", pattern="^(left|right)$")
+    #: Consumable tools carried into the fight.
+    tools: list[str] = Field(default_factory=list)
+    #: Permanent upgrades the hero owns. The server checks these against its own profile.
+    upgrades: list[str] = Field(default_factory=list)
+    #: Claimed attack levels in basic, skill, ult order. The server compares them with its
+    #: profile and stores the authorized tuple on the match.
+    attack_levels: tuple[int, int, int] = (1, 1, 1)
 
 
 class StartRequest(BaseModel):
@@ -68,7 +77,8 @@ class StartRequest(BaseModel):
 
     villain_id: str = Field(min_length=1, max_length=64)
     difficulty_id: str = Field(min_length=1, max_length=16)
-    heroes: list[HeroSetup] = Field(min_length=1, max_length=4)
+    #: A duel is fought by exactly one hero.
+    heroes: list[HeroSetup] = Field(min_length=1, max_length=1)
 
 
 class StartResponse(BaseModel):
@@ -119,6 +129,12 @@ def _defeated_barons(progression: Any) -> frozenset[str]:
     payload = progression.barons_defeated or {}
     ids = payload.get("ids", []) if isinstance(payload, dict) else []
     return frozenset(str(item) for item in ids)
+
+
+def _attack_levels(value: Any) -> tuple[int, int, int]:
+    """Read one stored basic/skill/ult level tuple."""
+    basic, skill, ult = value
+    return int(basic), int(skill), int(ult)
 
 
 async def _authorized_profile(
@@ -189,6 +205,14 @@ async def start_rt_match(
         )
     profile = await _authorized_profile(progression_repo, player.id, rules)
     levels = {str(entry["hero_id"]): int(entry["level"]) for entry in profile["heroes"]}
+    owned = {str(entry["hero_id"]): list(entry["upgrades"]) for entry in profile["heroes"]}
+    attack_levels = {
+        str(entry["hero_id"]): tuple(
+            int(entry["attack_levels"][slot]) for slot in ("basic", "skill", "ult")
+        )
+        for entry in profile["heroes"]
+    }
+    inventory = list(profile["inventory"])
     hero_ids = [hero.hero_id for hero in payload.heroes]
     if len(set(hero_ids)) != len(hero_ids):
         raise HTTPException(status_code=HTTP_422, detail="A party cannot repeat a hero")
@@ -205,6 +229,24 @@ async def start_rt_match(
                 status_code=HTTP_422,
                 detail=f"{hero.hero_id} is not unlocked at tier {hero.tier}",
             )
+        # An upgrade is only real if the server's own profile says the hero owns it, and a
+        # tool is only real if it is still in the inventory: a client cannot hand itself
+        # stats or consumables it never bought.
+        if any(upgrade not in owned[hero.hero_id] for upgrade in hero.upgrades):
+            raise HTTPException(
+                status_code=HTTP_422,
+                detail=f"{hero.hero_id} does not own every upgrade it claimed",
+            )
+        if any(tool not in inventory for tool in hero.tools):
+            raise HTTPException(
+                status_code=HTTP_422,
+                detail="A tool that is not in the inventory cannot be carried into a fight",
+            )
+        if hero.attack_levels != attack_levels[hero.hero_id]:
+            raise HTTPException(
+                status_code=HTTP_422,
+                detail=f"{hero.hero_id} attack levels do not match the server profile",
+            )
 
     progression = await progression_repo.get_or_create(player.id)
     context = rt_anti_cheat.RtMatchContext(
@@ -213,6 +255,10 @@ async def start_rt_match(
         villain_id=payload.villain_id,
         hero_ids=tuple(hero.hero_id for hero in payload.heroes),
         hero_tiers=tuple(hero.tier for hero in payload.heroes),
+        hero_sides=tuple(hero.side for hero in payload.heroes),
+        hero_tools=tuple(tuple(hero.tools) for hero in payload.heroes),
+        hero_upgrades=tuple(tuple(hero.upgrades) for hero in payload.heroes),
+        hero_attack_levels=tuple(hero.attack_levels for hero in payload.heroes),
         difficulty_id=payload.difficulty_id,
         seed=0,
         started_at=datetime.now(UTC),
@@ -232,6 +278,19 @@ async def start_rt_match(
         villain_id=payload.villain_id,
         hero_ids=[hero.hero_id for hero in payload.heroes],
         hero_tiers=[hero.tier for hero in payload.heroes],
+        # The entry side, tools and upgrades are part of the fight the server authorized,
+        # so they are bound to the match and re-checked against the replay at finish.
+        hero_setup=[
+            {
+                "hero_id": hero.hero_id,
+                "tier": hero.tier,
+                "side": hero.side,
+                "tools": list(hero.tools),
+                "upgrades": list(hero.upgrades),
+                "attack_levels": list(hero.attack_levels),
+            }
+            for hero in payload.heroes
+        ],
         difficulty_id=payload.difficulty_id,
         seed=seed,
         started_at=now,
@@ -290,6 +349,17 @@ async def finish_rt_match(
         villain_id=match.villain_id,
         hero_ids=tuple(str(hero_id) for hero_id in match.hero_ids.get("ids", [])),
         hero_tiers=tuple(int(tier) for tier in match.hero_ids.get("tiers", [])),
+        hero_sides=tuple(str(side) for side in match.hero_ids.get("sides", [])),
+        hero_tools=tuple(
+            tuple(str(tool) for tool in tools) for tools in match.hero_ids.get("tools", [])
+        ),
+        hero_upgrades=tuple(
+            tuple(str(upgrade) for upgrade in upgrades)
+            for upgrades in match.hero_ids.get("upgrades", [])
+        ),
+        hero_attack_levels=tuple(
+            _attack_levels(levels) for levels in match.hero_ids.get("attack_levels", [])
+        ),
         difficulty_id=match.difficulty_id,
         seed=int(match.seed),
         started_at=_aware(match.started_at),
@@ -338,7 +408,17 @@ async def finish_rt_match(
         "villain_id": decoded.setup.villain_id,
         "difficulty_id": decoded.setup.difficulty_id,
         "seed": decoded.setup.seed,
-        "heroes": [{"hero_id": hero_id, "tier": tier} for hero_id, tier in decoded.setup.heroes],
+        "heroes": [
+            {
+                "hero_id": hero.hero_id,
+                "tier": hero.tier,
+                "side": hero.side,
+                "tools": list(hero.tools),
+                "upgrades": list(hero.upgrades),
+                "attack_levels": list(hero.attack_levels),
+            }
+            for hero in decoded.setup.heroes
+        ],
         "actions": list(decoded.actions),
     }
     replay_gzip = gzip.compress(payload.replay.encode("utf-8"), compresslevel=9)
@@ -348,7 +428,7 @@ async def finish_rt_match(
         # Credit first, inside the same database transaction as closing the match. If the
         # profile changed on another device, the revision guard refuses this write and the
         # match stays open for a retry; it is never ranked while its reward is lost.
-        credited = await _credit(rules, progression_repo, progression_row, result, decoded)
+        credited = await _credit(rules, progression_repo, progression_row, result)
 
     finished = await matches.finish(
         match_id=match.id,
@@ -418,7 +498,6 @@ async def _credit(
     progression_repo: SqlProgressionRepository,
     row: Any,
     result: rt_anti_cheat.RtVerificationResult,
-    decoded: Any,
 ) -> tuple[dict[str, Any], int, dict[str, Any], list[str]] | None:
     """Credit the verified fight and return the new profile, revision and reward.
 
@@ -428,14 +507,23 @@ async def _credit(
     assert result.run is not None
     state = result.run.state
 
-    hero_id = str(decoded.setup.heroes[state.field_index][0])
+    hero_id = state.hero.hero_id
     summary = {
         "hero_id": hero_id,
         "status": "won",
         "score": int(result.score or 0),
         "dodges": int(state.dodges),
-        "guards": int(state.guards),
-        "casts": sum(1 for action in decoded.actions if action["action"]["kind"] == "cast"),
+        "jumps": int(state.jumps),
+        "crouches": int(state.crouches),
+        "casts": int(state.casts),
+        # A win that took no damage is what the perfect-fight task counts, and it is
+        # derived from the replayed state rather than from anything the client claimed.
+        "perfect": not state.damage_taken,
+        # The entry strike is part of the contract, so it lands in every fight that
+        # ran long enough for it; the replayed state says whether it had.
+        "entry_attack": not state.entry_attack_pending,
+        # Tools the hero carried in, so a tool used in the fight leaves the inventory.
+        "tools_carried": list(state.hero.tools),
     }
 
     for _attempt in range(3):
@@ -463,7 +551,13 @@ async def _credit(
             defeated = await _record_baron_defeat(
                 rules, progression_repo, row, str(state.villain_id)
             )
-            return next_profile, written, reward, defeated
+            applied_reward = {
+                "coins": int(reward["coins"]),
+                "points": int(reward["points"]),
+                "completed_tasks": list(reward["completed_tasks"]),
+                "round_cleared": bool(reward["round_cleared"]),
+            }
+            return next_profile, written, applied_reward, defeated
 
         # Another device wrote between this request's read and its guarded update. Re-read
         # and fold this fight into the new profile rather than discarding either write.

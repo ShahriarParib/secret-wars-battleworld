@@ -444,6 +444,19 @@ describe('progression', () => {
     expect(result.ok && result.value.revision).toBe(4);
     expect(result.ok && result.value.progression.coins).toBe(40);
     expect(result.ok && result.value.barons_defeated).toEqual(['ultron_prime']);
+    expect(result.ok && result.value.demo_unlock_all_domains).toBe(false);
+  });
+
+  it('reads the explicit development gate without inferring it from Baron clears', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        json({ revision: 4, profile, barons_defeated: [], demo_unlock_all_domains: true }),
+      ),
+    );
+
+    const result = await onlineClient(fetchImpl).progression();
+
+    expect(result.ok && result.value.demo_unlock_all_domains).toBe(true);
   });
 
   it('rejects a malformed document', async () => {
@@ -484,7 +497,7 @@ describe('progression', () => {
 describe('real-time match lifecycle', () => {
   const request = {
     session_token: 'session',
-    replay: 'swb-rt/2|contract|ultron_prime|STANDARD|7|iron_man_mk85:0|10|',
+    replay: 'swb-rt/3|contract|ultron_prime|STANDARD|7|iron_man_mk85:0|10|',
     engine_version: '1.0.0',
     claimed_score: 10,
     claimed_rank: 'S',

@@ -197,7 +197,7 @@ function glow(
 // --- Poses -----------------------------------------------------------------
 
 /** What a rig is doing. Each action has one target pose; `progress` blends into it. */
-export type RigAction = 'idle' | 'strike' | 'charge' | 'hit' | 'ko';
+export type RigAction = 'idle' | 'strike' | 'charge' | 'hit' | 'ko' | 'jump' | 'crouch';
 
 /** Everything a frame of a rig depends on. */
 export interface RigPose {
@@ -325,6 +325,34 @@ const IDLE_ANGLES: RigAngles = {
 };
 
 const ACTION_ANGLES: Readonly<Record<Exclude<RigAction, 'idle'>, RigAngles>> = {
+  jump: {
+    lean: 2,
+    crouch: 4,
+    hover: 0,
+    frontUpper: 34,
+    frontFore: 58,
+    backUpper: -30,
+    backFore: -12,
+    frontThigh: 34,
+    frontShin: -34,
+    backThigh: 10,
+    backShin: -42,
+    headTilt: -4,
+  },
+  crouch: {
+    lean: 14,
+    crouch: 58,
+    hover: 0,
+    frontUpper: 28,
+    frontFore: 62,
+    backUpper: 8,
+    backFore: 48,
+    frontThigh: 74,
+    frontShin: -78,
+    backThigh: 58,
+    backShin: -64,
+    headTilt: 6,
+  },
   strike: {
     lean: 16,
     crouch: 10,
@@ -2285,8 +2313,21 @@ export function drawRig(
 
 // --- Stage feedback --------------------------------------------------------
 
-/** The comic onomatopoeia the stage can shout. */
-export const ONOMATOPOEIA = ['ZAP-POW!', 'CRAAACK!', 'CLANG!'] as const;
+/** The comic onomatopoeia the stage can shout. Each hero attack owns a distinct word. */
+export const ONOMATOPOEIA = [
+  'ZAP-POW!',
+  'CRAAACK!',
+  'CLANG!',
+  'BZZZAM!',
+  'KRA-KOOM!',
+  'RIK-RIK-RIK!',
+  'KA-CHUNK!',
+  'KRAK-AK-AK!',
+  'BIFROST-BOOM!',
+  'FZZT!',
+  'WHORL!',
+  'TICK-TOCK!',
+] as const;
 export type OnomatopoeiaWord = (typeof ONOMATOPOEIA)[number];
 
 /** One floating number or status word. */

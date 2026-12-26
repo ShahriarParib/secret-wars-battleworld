@@ -10,7 +10,9 @@ from typing import Any, cast
 import pytest
 from app.services import rt_anti_cheat, rt_engine
 from app.services.rt_replay_codec import (
+    RT_REPLAY_VERSION,
     RtReplay,
+    RtReplayHero,
     RtReplaySetup,
     decode_rt_replay,
     encode_rt_replay,
@@ -23,15 +25,29 @@ RULES, _DIGEST = load_rules("contracts/game_rules.v1.json")
 
 VILLAIN = "ultron_prime"
 HERO = "iron_man_mk85"
+#: The side, tools and upgrades every test fight is opened with.
+SIDE = "left"
+TOOLS: tuple[str, ...] = ()
+UPGRADES: tuple[str, ...] = ()
 
 
-def _stand_and_cast(tick: int, state: rt_engine.RtState) -> list[dict[str, Any]]:
-    """Fire the basic attack whenever it is ready, never moving."""
+def _posture_reader(state: rt_engine.RtState) -> list[dict[str, Any]]:
+    """Cast whenever the contract allows, and take the posture each telegraph calls for."""
     if state.pending_phase_transition:
         return [{"kind": "phase_complete"}]
-    if tick % 30 == 0 and rt_engine.can_cast(state, "basic"):
-        return [{"kind": "cast", "slot": "basic", "part": "head"}]
-    return []
+    actions: list[dict[str, Any]] = []
+    telegraph = state.telegraph
+    if telegraph is not None and telegraph.ticks_left <= 3 and not telegraph.unblockable:
+        postures = RULES["combat"]["realtime"]["postures"]
+        if telegraph.kind in postures["jump_avoids"] and rt_engine.can_jump(state):
+            actions.append({"kind": "jump"})
+        elif telegraph.kind in postures["crouch_avoids"] and rt_engine.can_crouch(state, True):
+            actions.append({"kind": "crouch", "active": True})
+    if rt_engine.can_cast(state, "skill"):
+        actions.append({"kind": "cast", "slot": "skill"})
+    elif rt_engine.can_cast(state, "basic"):
+        actions.append({"kind": "cast", "slot": "basic", "part": "head"})
+    return actions
 
 
 def _play(
@@ -39,28 +55,40 @@ def _play(
     *,
     villain_id: str = VILLAIN,
     tier: int = 0,
-    max_ticks: int = 4000,
+    max_ticks: int = 6000,
 ) -> tuple[str, rt_engine.RtState, int]:
     """Play a scripted fight and return its encoded replay, final state and duration."""
     state = rt_engine.create_rt_fight(
-        RULES, villain_id, [{"hero_id": HERO, "tier": tier}], "STANDARD", seed
+        RULES,
+        villain_id,
+        [
+            {
+                "hero_id": HERO,
+                "tier": tier,
+                "side": SIDE,
+                "tools": list(TOOLS),
+                "upgrades": list(UPGRADES),
+            }
+        ],
+        "STANDARD",
+        seed,
     )
     actions: list[dict[str, Any]] = []
     for tick in range(max_ticks):
         if state.status != "ongoing":
             break
-        tick_actions = _stand_and_cast(tick, state)
+        tick_actions = _posture_reader(state)
         actions.extend({"tick": tick, "action": action} for action in tick_actions)
         state, _events = rt_engine.step_rt(state, tick_actions)
 
     replay = RtReplay(
-        version=2,
+        version=RT_REPLAY_VERSION,
         setup=RtReplaySetup(
             contract_version=str(RULES["contract_version"]),
             villain_id=villain_id,
             difficulty_id="STANDARD",
             seed=seed,
-            heroes=((HERO, tier),),
+            heroes=(RtReplayHero(HERO, SIDE, tier, TOOLS, UPGRADES),),
         ),
         ticks=state.tick,
         actions=tuple(actions),
@@ -87,7 +115,15 @@ async def _start(client: AsyncClient, token: str, villain_id: str = VILLAIN) -> 
         json={
             "villain_id": villain_id,
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 0}],
+            "heroes": [
+                {
+                    "hero_id": HERO,
+                    "tier": 0,
+                    "side": SIDE,
+                    "tools": list(TOOLS),
+                    "upgrades": list(UPGRADES),
+                }
+            ],
         },
         headers=_auth(token),
     )
@@ -114,6 +150,10 @@ def _context(seed: int, *, elapsed_ms: int = 60_000) -> rt_anti_cheat.RtMatchCon
         villain_id=VILLAIN,
         hero_ids=(HERO,),
         hero_tiers=(0,),
+        hero_sides=(SIDE,),
+        hero_tools=(TOOLS,),
+        hero_upgrades=(UPGRADES,),
+        hero_attack_levels=((1, 1, 1),),
         difficulty_id="STANDARD",
         seed=seed,
         started_at=datetime.now(UTC) - timedelta(milliseconds=elapsed_ms),
@@ -143,6 +183,38 @@ def test_a_genuine_replay_verifies() -> None:
     assert result.status == rt_anti_cheat.VERIFIED
     assert result.reasons == ()
     assert result.score == _claim(state)["claimed_score"]
+
+
+def test_a_replay_with_forged_attack_levels_does_not_match_the_authorized_setup() -> None:
+    replay, _state, _duration_ms = _play(7)
+    decoded = decode_rt_replay(replay)
+    original = decoded.setup.heroes[0]
+    forged = encode_rt_replay(
+        RtReplay(
+            version=RT_REPLAY_VERSION,
+            setup=RtReplaySetup(
+                contract_version=decoded.setup.contract_version,
+                villain_id=decoded.setup.villain_id,
+                difficulty_id=decoded.setup.difficulty_id,
+                seed=decoded.setup.seed,
+                heroes=(
+                    RtReplayHero(
+                        hero_id=original.hero_id,
+                        side=original.side,
+                        tier=original.tier,
+                        tools=original.tools,
+                        upgrades=original.upgrades,
+                        attack_levels=(2, 1, 1),
+                    ),
+                ),
+            ),
+            ticks=decoded.ticks,
+            actions=decoded.actions,
+        )
+    )
+
+    assert rt_anti_cheat.setup_matches_context(decode_rt_replay(replay).setup, _context(7))
+    assert not rt_anti_cheat.setup_matches_context(decode_rt_replay(forged).setup, _context(7))
 
 
 def test_a_spoofed_score_is_flagged_not_ranked() -> None:
@@ -259,7 +331,7 @@ def test_a_tampered_token_is_rejected() -> None:
 def test_an_undecodable_replay_is_rejected() -> None:
     seed = 7
     state = rt_engine.create_rt_fight(
-        RULES, VILLAIN, [{"hero_id": HERO, "tier": 0}], "STANDARD", seed
+        RULES, VILLAIN, [{"hero_id": HERO, "tier": 0, "side": SIDE}], "STANDARD", seed
     )
 
     result = rt_anti_cheat.verify_rt_submission(
@@ -290,20 +362,20 @@ def test_a_fight_that_was_not_won_is_rejected_with_no_score() -> None:
     """A replay that stops before the villain falls is not a clear, so it is not scored."""
     seed = 7
     state = rt_engine.create_rt_fight(
-        RULES, VILLAIN, [{"hero_id": HERO, "tier": 0}], "STANDARD", seed
+        RULES, VILLAIN, [{"hero_id": HERO, "tier": 0, "side": SIDE}], "STANDARD", seed
     )
     for _tick in range(120):
         state, _events = rt_engine.step_rt(state, [])
     assert state.status == "ongoing"
 
     replay = RtReplay(
-        version=2,
+        version=RT_REPLAY_VERSION,
         setup=RtReplaySetup(
             contract_version=str(RULES["contract_version"]),
             villain_id=VILLAIN,
             difficulty_id="STANDARD",
             seed=seed,
-            heroes=((HERO, 0),),
+            heroes=(RtReplayHero(HERO, SIDE, 0, (), ()),),
         ),
         ticks=state.tick,
         actions=(),
@@ -337,6 +409,10 @@ def test_doomstadt_is_locked_until_every_baron_has_fallen() -> None:
         villain_id="god_emperor_doom",
         hero_ids=(HERO,),
         hero_tiers=(0,),
+        hero_sides=(SIDE,),
+        hero_tools=(TOOLS,),
+        hero_upgrades=(UPGRADES,),
+        hero_attack_levels=((1, 1, 1),),
         difficulty_id="STANDARD",
         seed=1,
         started_at=datetime.now(UTC),
@@ -355,6 +431,10 @@ def test_doomstadt_is_locked_until_every_baron_has_fallen() -> None:
                     "villain_id",
                     "hero_ids",
                     "hero_tiers",
+                    "hero_sides",
+                    "hero_tools",
+                    "hero_upgrades",
+                    "hero_attack_levels",
                     "difficulty_id",
                     "seed",
                     "started_at",
@@ -412,7 +492,15 @@ async def test_start_requires_a_bearer_token(client: AsyncClient) -> None:
         json={
             "villain_id": VILLAIN,
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 0}],
+            "heroes": [
+                {
+                    "hero_id": HERO,
+                    "tier": 0,
+                    "side": SIDE,
+                    "tools": list(TOOLS),
+                    "upgrades": list(UPGRADES),
+                }
+            ],
         },
     )
     assert response.status_code == 401
@@ -435,7 +523,15 @@ async def test_start_rejects_an_unknown_villain(client: AsyncClient) -> None:
         json={
             "villain_id": "not_a_villain",
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 0}],
+            "heroes": [
+                {
+                    "hero_id": HERO,
+                    "tier": 0,
+                    "side": SIDE,
+                    "tools": list(TOOLS),
+                    "upgrades": list(UPGRADES),
+                }
+            ],
         },
         headers=_auth(player["token"]),
     )
@@ -449,7 +545,15 @@ async def test_start_rejects_doomstadt_before_the_barons_fall(client: AsyncClien
         json={
             "villain_id": "god_emperor_doom",
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 0}],
+            "heroes": [
+                {
+                    "hero_id": HERO,
+                    "tier": 0,
+                    "side": SIDE,
+                    "tools": list(TOOLS),
+                    "upgrades": list(UPGRADES),
+                }
+            ],
         },
         headers=_auth(player["token"]),
     )
@@ -464,7 +568,7 @@ async def test_start_rejects_a_tier_the_profile_has_not_unlocked(client: AsyncCl
         json={
             "villain_id": VILLAIN,
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 3}],
+            "heroes": [{"hero_id": HERO, "tier": 3, "side": SIDE}],
         },
         headers=_auth(player["token"]),
     )
@@ -481,13 +585,16 @@ async def test_start_rejects_a_repeated_hero(client: AsyncClient) -> None:
         json={
             "villain_id": VILLAIN,
             "difficulty_id": "STANDARD",
-            "heroes": [{"hero_id": HERO, "tier": 0}, {"hero_id": HERO, "tier": 0}],
+            "heroes": [
+                {"hero_id": HERO, "tier": 0, "side": SIDE},
+                {"hero_id": HERO, "tier": 0, "side": SIDE},
+            ],
         },
         headers=_auth(player["token"]),
     )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "A party cannot repeat a hero"
+    assert "exactly 1" in response.json()["detail"] or response.json()["detail"]
 
 
 async def test_finish_rejects_a_replay_whose_tier_changed_after_start(

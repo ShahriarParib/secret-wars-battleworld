@@ -40,6 +40,14 @@ export interface MeResponse {
 export interface HeroSetupWire {
   readonly hero_id: string;
   readonly tier: number;
+  /** Which side of the villain the hero enters from. Defaults to the contract's side. */
+  readonly side?: 'left' | 'right';
+  /** Consumable tools carried into the fight. */
+  readonly tools?: readonly string[];
+  /** Permanent upgrades the hero owns. The server checks these against its own profile. */
+  readonly upgrades?: readonly string[];
+  /** Claimed attack levels in basic, skill, ult order. */
+  readonly attack_levels?: readonly [number, number, number];
 }
 
 export interface StartMatchRequest {
@@ -80,6 +88,8 @@ export interface ProgressionResponse {
   readonly revision: number;
   readonly progression: Progression;
   readonly barons_defeated: readonly string[];
+  /** Development-only server override for the Doomstadt gate. */
+  readonly demo_unlock_all_domains: boolean;
 }
 
 /** What the server paid for a verified real-time fight. */
@@ -90,8 +100,29 @@ export interface RtFinishMatchResponse extends FinishMatchResponse {
     readonly coins: number;
     readonly points: number;
     readonly completed_tasks: readonly string[];
+    readonly round_cleared?: boolean;
   } | null;
   readonly barons_defeated: readonly string[];
+}
+
+export interface StartTaskGameResponse {
+  readonly game_id: string;
+  readonly seed: number;
+  readonly session_token: string;
+}
+
+export interface FinishTaskGameResponse {
+  readonly completed: boolean;
+  readonly score: number;
+  readonly rank: string;
+  readonly revision: number;
+  readonly progression: Progression;
+  readonly reward: {
+    readonly coins: number;
+    readonly points: number;
+    readonly completed_tasks: readonly string[];
+    readonly round_cleared: boolean;
+  };
 }
 
 export interface LeaderboardEntry {
@@ -336,6 +367,7 @@ function parseProgressionResponse(raw: unknown): ProgressionResponse | null {
     revision: raw['revision'],
     progression: raw['profile'] as unknown as Progression,
     barons_defeated: Array.isArray(defeated) ? defeated.filter(isString) : [],
+    demo_unlock_all_domains: raw['demo_unlock_all_domains'] === true,
   };
 }
 
@@ -369,6 +401,7 @@ function parseRtFinishMatch(raw: unknown): RtFinishMatchResponse | null {
       coins: reward['coins'],
       points: reward['points'],
       completed_tasks: reward['completed_tasks'].filter(isString),
+      round_cleared: reward['round_cleared'] === true,
     };
   }
   return {
@@ -377,6 +410,51 @@ function parseRtFinishMatch(raw: unknown): RtFinishMatchResponse | null {
     progression_revision: revision === null ? null : revision,
     reward: parsedReward,
     barons_defeated: Array.isArray(defeated) ? defeated.filter(isString) : [],
+  };
+}
+
+function parseStartTaskGame(raw: unknown): StartTaskGameResponse | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const { game_id, seed, session_token } = raw;
+  return isString(game_id) && isNumber(seed) && isString(session_token)
+    ? { game_id, seed, session_token }
+    : null;
+}
+
+function parseFinishTaskGame(raw: unknown): FinishTaskGameResponse | null {
+  if (!isRecord(raw) || !isRecord(raw['reward']) || !isRecord(raw['profile'])) {
+    return null;
+  }
+  const reward = raw['reward'];
+  const completed = raw['completed'];
+  const score = raw['score'];
+  const rank = raw['rank'];
+  const revision = raw['revision'];
+  if (
+    typeof completed !== 'boolean' ||
+    !isNumber(score) ||
+    !isString(rank) ||
+    !isNumber(revision) ||
+    !isNumber(reward['coins']) ||
+    !isNumber(reward['points']) ||
+    !Array.isArray(reward['completed_tasks'])
+  ) {
+    return null;
+  }
+  return {
+    completed,
+    score,
+    rank,
+    revision,
+    progression: raw['profile'] as unknown as Progression,
+    reward: {
+      coins: reward['coins'],
+      points: reward['points'],
+      completed_tasks: reward['completed_tasks'].filter(isString),
+      round_cleared: reward['round_cleared'] === true,
+    },
   };
 }
 
@@ -610,6 +688,37 @@ export class ApiClient {
     return this.writeProgression('/v1/progression/level-up', { hero_id: heroId, revision });
   }
 
+  /** Buy one consumable tool, quoting the revision this device last read. */
+  async buyTool(toolId: string, revision: number): Promise<ApiResult<ProgressionResponse>> {
+    return this.writeProgression('/v1/progression/buy-tool', { tool_id: toolId, revision });
+  }
+
+  /** Buy one permanent upgrade for one hero, quoting the revision this device last read. */
+  async buyUpgrade(
+    heroId: string,
+    upgradeId: string,
+    revision: number,
+  ): Promise<ApiResult<ProgressionResponse>> {
+    return this.writeProgression('/v1/progression/buy-upgrade', {
+      hero_id: heroId,
+      upgrade_id: upgradeId,
+      revision,
+    });
+  }
+
+  /** Spend coins on one level of one hero attack, quoting the last revision. */
+  async buyAttackLevel(
+    heroId: string,
+    slot: string,
+    revision: number,
+  ): Promise<ApiResult<ProgressionResponse>> {
+    return this.writeProgression('/v1/progression/buy-attack-level', {
+      hero_id: heroId,
+      slot,
+      revision,
+    });
+  }
+
   /** Open a server-seeded real-time match. */
   async startRtMatch(request: StartMatchRequest): Promise<ApiResult<StartMatchResponse>> {
     const profile = this.profile();
@@ -624,6 +733,55 @@ export class ApiClient {
       const parsed = parseStartMatch(body);
       if (parsed === null) {
         throw new ApiError('Start response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  /** Open one dedicated hero task game. */
+  async startTaskGame(heroId: string, taskId: string): Promise<ApiResult<StartTaskGameResponse>> {
+    const profile = this.profile();
+    if (profile === null || !profile.online) {
+      return { ok: false, error: 'No online profile', status: null };
+    }
+    try {
+      const body = await this.request<unknown>(
+        'POST',
+        '/v1/task-games/start',
+        { hero_id: heroId, task_id: taskId },
+        profile.token,
+      );
+      const parsed = parseStartTaskGame(body);
+      if (parsed === null) {
+        throw new ApiError('Task game response was malformed', null);
+      }
+      return { ok: true, value: parsed, offline: false };
+    } catch (error) {
+      return { ok: false, error: describe(error), status: statusOf(error) };
+    }
+  }
+
+  /** Submit the recorded moves of one task game for authoritative crediting. */
+  async finishTaskGame(
+    sessionToken: string,
+    replay: string,
+  ): Promise<ApiResult<FinishTaskGameResponse>> {
+    const profile = this.profile();
+    if (profile === null || !profile.online) {
+      return { ok: false, error: 'No online profile', status: null };
+    }
+    try {
+      const body = await this.request<unknown>(
+        'POST',
+        '/v1/task-games/finish',
+        { session_token: sessionToken, replay },
+        profile.token,
+      );
+      const parsed = parseFinishTaskGame(body);
+      if (parsed === null) {
+        throw new ApiError('Task result response was malformed', null);
       }
       return { ok: true, value: parsed, offline: false };
     } catch (error) {

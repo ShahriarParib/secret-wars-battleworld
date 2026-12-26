@@ -78,6 +78,14 @@ class RtMatchContext:
     hero_ids: tuple[str, ...]
     #: The tier the server authorized for each hero, in party order.
     hero_tiers: tuple[int, ...]
+    #: The side of the villain the server authorized each hero to enter from.
+    hero_sides: tuple[str, ...]
+    #: The tools the server authorized each hero to carry in.
+    hero_tools: tuple[tuple[str, ...], ...]
+    #: The upgrades the server authorized for each hero.
+    hero_upgrades: tuple[tuple[str, ...], ...]
+    #: Authorized attack levels in basic, skill, ult order for each hero.
+    hero_attack_levels: tuple[tuple[int, int, int], ...]
     difficulty_id: str
     seed: int
     started_at: datetime
@@ -243,14 +251,7 @@ def verify_rt_submission(
     except RtReplayError as exc:
         return _reject(REPLAY_INVALID, {"error": str(exc)})
 
-    setup = replay.setup
-    if (
-        setup.villain_id != context.villain_id
-        or setup.difficulty_id != context.difficulty_id
-        or setup.seed != context.seed
-        or tuple(hero_id for hero_id, _tier in setup.heroes) != context.hero_ids
-        or tuple(tier for _hero_id, tier in setup.heroes) != context.hero_tiers
-    ):
+    if not setup_matches_context(replay.setup, context):
         return _reject(REPLAY_SETUP_MISMATCH)
 
     try:
@@ -290,6 +291,21 @@ def verify_rt_submission(
     )
 
 
+def setup_matches_context(setup: Any, context: RtMatchContext) -> bool:
+    """Whether every opening-state field equals what the server authorized."""
+    return not (
+        setup.villain_id != context.villain_id
+        or setup.difficulty_id != context.difficulty_id
+        or setup.seed != context.seed
+        or tuple(hero.hero_id for hero in setup.heroes) != context.hero_ids
+        or tuple(hero.tier for hero in setup.heroes) != context.hero_tiers
+        or tuple(hero.side for hero in setup.heroes) != context.hero_sides
+        or tuple(hero.tools for hero in setup.heroes) != context.hero_tools
+        or tuple(hero.upgrades for hero in setup.heroes) != context.hero_upgrades
+        or tuple(hero.attack_levels for hero in setup.heroes) != context.hero_attack_levels
+    )
+
+
 __all__ = [
     "CLEAR_EXCEEDS_WALL_CLOCK",
     "CLEAR_TOO_FAST",
@@ -313,6 +329,7 @@ __all__ = [
     "RtVerificationResult",
     "domain_locked",
     "score_cap",
+    "setup_matches_context",
     "sim_floor_ms",
     "verify_rt_submission",
 ]

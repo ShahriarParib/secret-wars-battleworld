@@ -9,6 +9,9 @@
 import type { ProgressionTask } from '../engine/rules';
 import type { RtResult } from '../game/rtCombat';
 import type { FinishMatchResponse } from '../api/client';
+import { heroRigKind } from '../game/vfx/vectorRigs';
+import { villainRigKind } from '../game/rtStage';
+import { RigPortrait } from './RigPortrait';
 import styles from './RtResultScreen.module.css';
 
 export interface RtRewardView {
@@ -21,7 +24,9 @@ export interface RtResultScreenProps {
   readonly result: RtResult;
   readonly reward: RtRewardView | null;
   readonly villainName: string;
+  readonly villainId: string;
   readonly heroName: string;
+  readonly heroId: string;
   readonly difficultyId: string;
   readonly verification: FinishMatchResponse | null;
   readonly verificationError: string | null;
@@ -35,7 +40,9 @@ export function RtResultScreen({
   result,
   reward,
   villainName,
+  villainId,
   heroName,
+  heroId,
   difficultyId,
   verification,
   verificationError,
@@ -52,6 +59,22 @@ export function RtResultScreen({
   return (
     <section className={styles.screen} aria-labelledby="rt-result-heading">
       <div className={`comic-panel halftone-corners ${styles.card}`}>
+        <div className={styles.duel} aria-hidden="true">
+          <RigPortrait
+            kind={heroRigKind(heroId)}
+            action={won ? 'strike' : 'ko'}
+            tier={3}
+            className={styles.fighter}
+          />
+          <span className={styles.versus}>VS</span>
+          <RigPortrait
+            kind={villainRigKind(villainId)}
+            action={won ? 'ko' : 'strike'}
+            tier={3}
+            facing={-1}
+            className={styles.fighter}
+          />
+        </div>
         <p className="comic-caption">
           {heroName} · {difficultyId}
         </p>
@@ -113,8 +136,8 @@ export function RtResultScreen({
         )}
 
         <p className={styles.styleLine}>
-          Defence {result.dodges + result.guards} — {result.dodges} dodges, {result.guards}{' '}
-          guards. Not part of the score.
+          Defence {result.dodges} — {result.jumps} jumps, {result.crouches} crouches. Not part of
+          the score.
         </p>
 
         <p className={styles.verdict} data-testid="rt-result-verdict">

@@ -1,26 +1,29 @@
 /**
- * The continuous-combat simulation: one fixed tick of a real-time fight.
+ * The fixed-position duel simulation: one fixed tick of a real-time fight.
  *
- * This is the real-time successor to `combatEngine.ts`. The turn queue is gone: the
- * world advances one tick at a time at `game.tick_rate_hz`, the villain attacks on its
- * own timer, and the hero moves, dashes, guards and casts freely. The contract's
- * turn-based numbers keep their meaning through `combat.realtime.turn_ticks`: an ability
- * with `cooldown_turns` N is unavailable for `N * turn_ticks` ticks, and a fight's
- * `turns_taken` for scoring is how many whole turns it lasted, rounded up.
+ * Both fighters hold a fixed position for the whole fight. The hero stands in the entry
+ * zone of the side it entered from; the villain stands at the contract's own coordinates
+ * and faces that side. Entering is itself an attack: the contract's entry strike lands on
+ * the villain a fixed number of ticks after the fight opens.
  *
- * Determinism rules, identical to the turn-based engine:
+ * The villain runs on its own clock. Its attack timer advances whatever the hero is doing,
+ * so a hero that stands and casts still gets hit; the only defence is the posture the
+ * contract names for the attack that is landing. Breaking the villain's armor buys extra
+ * damage for a while but never stops its attacks.
+ *
+ * Determinism rules:
  * - no React, no DOM, no clock and no ambient random source
  * - all randomness comes from `prng.ts`, whose state lives inside the fight state
  * - every function is pure: it returns the next state and never mutates its input
- * - all arithmetic is integer; distances are compared squared so no float is ever used
+ * - all arithmetic is integer; no float is ever compared
  *
  * The order of operations inside one tick is fixed and is what the Python mirror
  * (`backend/app/services/rt_engine.py`) reproduces step for step:
  *
  * 1. apply this tick's recorded actions, in the order they were taken
- * 2. move the field hero (dash speed while dashing, walk speed otherwise)
- * 3. tick every cooldown and timer down by one
- * 4. advance hero projectiles; a projectile that lands resolves its ability
+ * 2. tick every cooldown, posture and villain timer down by one
+ * 3. resolve the entry strike, once the fight has been open long enough
+ * 4. advance hero attacks; one that arrives resolves its ability
  * 5. advance the villain: its attack timer, its telegraph, its projectile
  * 6. settle phase transitions and the end of the fight
  * 7. tick += 1
@@ -35,10 +38,12 @@ import type {
   BodyPart,
   Doom,
   DoomPhase,
+  EntrySide,
   GameRules,
   Hero,
   Perk,
   Rank,
+  StoreItem,
   TierStats,
   VillainMove,
   VillainPattern,
@@ -70,21 +75,28 @@ export interface RtHero {
   readonly shield: number;
   readonly reflect_pct: number;
   readonly reflect_cap: number;
-  /** Ticks until each slot is usable again. */
+  /** Ticks until each real-time attack reloads. The turn-based engine keeps cooldown turns. */
   readonly cooldowns: Readonly<Record<AbilitySlot, number>>;
+  /** Charges left in each attack magazine. */
+  readonly charges: Readonly<Record<AbilitySlot, number>>;
+  /** Authorized level of each attack. Damage derives from this, never from the client view. */
+  readonly attack_levels: Readonly<Record<AbilitySlot, number>>;
   readonly perk_id: string;
+  /** The side of the villain the hero entered from. */
+  readonly side: EntrySide;
+  /** The fixed entry-zone position. */
   readonly x: number;
   readonly y: number;
-  /** The direction currently held, as -1, 0 or 1 on each axis. */
-  readonly move_x: number;
-  readonly move_y: number;
-  readonly dash_ticks: number;
-  readonly dash_x: number;
-  readonly dash_y: number;
-  /** Ticks of invulnerability left; a hit landing while this is above 0 is dodged. */
-  readonly iframe_ticks: number;
-  readonly guard_ticks: number;
-  readonly guard_cooldown: number;
+  /** Ticks left in a jump. Above 0 the hero is airborne. */
+  readonly jump_ticks: number;
+  /** Ticks until the hero may start another cast. */
+  readonly cast_lock: number;
+  /** Whether the hero is holding a crouch. */
+  readonly crouching: boolean;
+  /** Tool ids the hero still carries into this fight. */
+  readonly tools: readonly string[];
+  /** Upgrade ids the hero owns. */
+  readonly upgrades: readonly string[];
 }
 
 /** A villain attack that has been announced and has not landed yet. */
@@ -93,13 +105,17 @@ export interface RtTelegraph {
   readonly kind: VillainPattern['kind'];
   readonly power_pct: number;
   readonly ticks_left: number;
-  /** Where the attack is aimed: the hero's position when the telegraph began. */
+  /** Ticks this warning or flight was created with. */
+  readonly total_ticks: number;
+  /** The entry zone the attack lands on. */
   readonly x: number;
   readonly y: number;
   readonly half_width: number;
   readonly radius: number;
   /** Ticks a volley spends in flight after its telegraph ends. */
   readonly travel_ticks: number;
+  /** Whether a volley has already left the villain. */
+  readonly launched: boolean;
   readonly unblockable: boolean;
 }
 
@@ -109,6 +125,7 @@ export interface RtShot {
   readonly slot: AbilitySlot;
   readonly part_id: string;
   readonly ticks_left: number;
+  readonly total_ticks: number;
 }
 
 export interface RtVillain {
@@ -124,7 +141,10 @@ export interface RtVillain {
   readonly shield: number;
   readonly armor_pips: number;
   readonly break_pips: number;
+  /** Ticks of extra damage taken while Broken. The villain still attacks. */
   readonly stagger_ticks: number;
+  /** Ticks the villain cannot start a new attack, from an EMP tool. */
+  readonly stun_ticks: number;
   readonly rage: number;
   readonly overload_ticks: number;
   readonly weaknesses: readonly string[];
@@ -146,29 +166,37 @@ export interface RtState {
   readonly villain_id: string;
   readonly difficulty_id: string;
   readonly tick: number;
-  readonly heroes: readonly RtHero[];
-  /** Index into `heroes` of the hero on the field. */
-  readonly field_index: number;
+  /** Exactly one hero fights. */
+  readonly hero: RtHero;
   readonly villain: RtVillain;
-  readonly synergy_gauge: number;
-  readonly team_up_cooldowns: Readonly<Record<string, number>>;
   readonly status: RtStatus;
   readonly damage_taken: boolean;
   readonly pending_phase_transition: boolean;
+  /** Whether the contract's entry strike has landed yet. */
+  readonly entry_attack_pending: boolean;
   readonly telegraph: RtTelegraph | null;
   readonly shots: readonly RtShot[];
-  /** Ticks until another swap may be used. */
-  readonly swap_cooldown: number;
   readonly dodges: number;
-  readonly guards: number;
+  readonly jumps: number;
+  readonly crouches: number;
+  readonly casts: number;
 }
 
 // --- Events ----------------------------------------------------------------
 
 export type RtEvent =
-  | { readonly type: 'cast'; readonly hero_id: string; readonly ability_id: string; readonly part_id: string }
+  | { readonly type: 'cast'; readonly hero_id: string; readonly ability_id: string; readonly archetype: string; readonly part_id: string }
   | { readonly type: 'projectile_launched'; readonly hero_id: string; readonly ticks: number }
-  | { readonly type: 'ability_landed'; readonly hero_id: string; readonly ability_id: string }
+  | {
+      readonly type: 'attack_reload_started';
+      readonly hero_id: string;
+      readonly slot: AbilitySlot;
+      readonly ticks: number;
+    }
+  | { readonly type: 'attack_reloaded'; readonly hero_id: string; readonly slot: AbilitySlot }
+  | { readonly type: 'ability_landed'; readonly hero_id: string; readonly ability_id: string; readonly strikes: number }
+  | { readonly type: 'entry_attack_landed'; readonly hero_id: string; readonly side: EntrySide; readonly part_id: string }
+  | { readonly type: 'tool_used'; readonly hero_id: string; readonly tool_id: string; readonly effect: string }
   | {
       readonly type: 'damage_dealt';
       readonly actor_id: string;
@@ -184,11 +212,10 @@ export type RtEvent =
   | { readonly type: 'armor_pips_added'; readonly target_id: string; readonly amount: number; readonly total: number }
   | { readonly type: 'armor_broken'; readonly target_id: string }
   | { readonly type: 'stagger_ended'; readonly target_id: string }
+  | { readonly type: 'stun_ended'; readonly target_id: string }
   | { readonly type: 'rage_changed'; readonly target_id: string; readonly amount: number; readonly total: number }
   | { readonly type: 'overload_started'; readonly target_id: string }
   | { readonly type: 'overload_ended'; readonly target_id: string }
-  | { readonly type: 'synergy_changed'; readonly amount: number; readonly total: number }
-  | { readonly type: 'team_up_used'; readonly synergy_id: string; readonly actor_id: string }
   | { readonly type: 'phase_transition_started'; readonly phase: number }
   | { readonly type: 'phase_changed'; readonly phase: number }
   | { readonly type: 'collapse_announced'; readonly ticks: number }
@@ -196,15 +223,20 @@ export type RtEvent =
   | { readonly type: 'collapse_delayed'; readonly ticks_left: number }
   | { readonly type: 'collapse_resolved'; readonly damage: number }
   | { readonly type: 'combatant_down'; readonly target_id: string }
-  | { readonly type: 'dash_started'; readonly hero_id: string }
-  | { readonly type: 'guard_raised'; readonly hero_id: string }
-  | { readonly type: 'guard_ended'; readonly hero_id: string }
-  | { readonly type: 'swapped'; readonly hero_id: string }
+  | { readonly type: 'jump_started'; readonly hero_id: string }
+  | { readonly type: 'crouch_changed'; readonly hero_id: string; readonly active: boolean }
   | { readonly type: 'telegraph_started'; readonly pattern_id: string; readonly kind: string; readonly ticks: number }
   | { readonly type: 'villain_projectile_launched'; readonly ticks: number }
-  | { readonly type: 'attack_landed'; readonly pattern_id: string; readonly kind: string }
-  | { readonly type: 'dodged'; readonly target_id: string; readonly reason: 'zone' | 'iframe' }
-  | { readonly type: 'guarded'; readonly target_id: string; readonly amount: number }
+  | {
+      readonly type: 'attack_landed';
+      readonly pattern_id: string;
+      readonly kind: string;
+      readonly x: number;
+      readonly y: number;
+      readonly half_width: number;
+      readonly radius: number;
+    }
+  | { readonly type: 'dodged'; readonly target_id: string; readonly reason: 'jump' | 'crouch' }
   | { readonly type: 'fight_ended'; readonly status: 'won' | 'lost' };
 
 export interface RtResult {
@@ -220,26 +252,17 @@ export interface RtCastAction {
   readonly slot: AbilitySlot;
   readonly part?: string;
 }
-export interface RtMoveAction {
-  readonly kind: 'move';
-  readonly dx: -1 | 0 | 1;
-  readonly dy: -1 | 0 | 1;
+export interface RtJumpAction {
+  readonly kind: 'jump';
 }
-export interface RtDashAction {
-  readonly kind: 'dash';
-  readonly dx: -1 | 0 | 1;
-  readonly dy: -1 | 0 | 1;
+export interface RtCrouchAction {
+  readonly kind: 'crouch';
+  readonly active: boolean;
 }
-export interface RtGuardAction {
-  readonly kind: 'guard';
-}
-export interface RtTeamUpAction {
-  readonly kind: 'team_up';
-  readonly synergy_id: string;
-}
-export interface RtSwapAction {
-  readonly kind: 'swap';
-  readonly hero: number;
+/** Spend one carried tool. */
+export interface RtToolAction {
+  readonly kind: 'tool';
+  readonly tool_id: string;
 }
 export interface RtPhaseCompleteAction {
   readonly kind: 'phase_complete';
@@ -247,11 +270,9 @@ export interface RtPhaseCompleteAction {
 
 export type RtAction =
   | RtCastAction
-  | RtMoveAction
-  | RtDashAction
-  | RtGuardAction
-  | RtTeamUpAction
-  | RtSwapAction
+  | RtJumpAction
+  | RtCrouchAction
+  | RtToolAction
   | RtPhaseCompleteAction;
 
 /** One recorded decision and the tick it was taken on. */
@@ -263,11 +284,19 @@ export interface RtRecordedAction {
 export interface RtHeroSetup {
   readonly hero_id: string;
   readonly tier: number;
+  /** Which side of the villain the hero enters from. Defaults to the contract's. */
+  readonly side?: EntrySide;
+  /** Consumable tools carried into the fight, at most `store.tools_per_fight`. */
+  readonly tools?: readonly string[];
+  /** Permanent upgrades the hero owns. */
+  readonly upgrades?: readonly string[];
+  /** Level of each attack slot. Omitted slots start at level one. */
+  readonly attack_levels?: Readonly<Partial<Record<AbilitySlot, number>>>;
 }
 
 // --- Construction ----------------------------------------------------------
 
-/** Build the opening state of a real-time fight. */
+/** Build the opening state of a duel. */
 export function createRtFight(
   rules: GameRules,
   villainId: string,
@@ -275,10 +304,8 @@ export function createRtFight(
   difficultyId: string,
   seed: number,
 ): RtState {
-  if (heroes.length === 0 || heroes.length > rules.game.max_heroes_per_run) {
-    throw new RangeError(
-      `a run takes 1..${rules.game.max_heroes_per_run} heroes, got ${heroes.length}`,
-    );
+  if (heroes.length !== 1) {
+    throw new RangeError(`a duel takes exactly 1 hero, got ${String(heroes.length)}`);
   }
   if (!rules.difficulty.some((entry) => entry.id === difficultyId)) {
     throw new RangeError(`unknown difficulty ${difficultyId}`);
@@ -287,7 +314,39 @@ export function createRtFight(
   if (villain === undefined) {
     throw new RangeError(`unknown villain ${villainId}`);
   }
-  const heroRules = rules.combat.realtime.hero;
+  const setup = heroes[0];
+  if (setup === undefined) {
+    throw new RangeError('a duel takes exactly 1 hero, got 0');
+  }
+  const hero = findHero(rules, setup.hero_id);
+  if (hero === undefined) {
+    throw new RangeError(`unknown hero ${setup.hero_id}`);
+  }
+  const tools = setup.tools ?? [];
+  if (tools.length > rules.progression.store.tools_per_fight) {
+    throw new RangeError(
+      `a hero carries at most ${String(rules.progression.store.tools_per_fight)} tools`,
+    );
+  }
+  for (const toolId of tools) {
+    if (!rules.progression.store.tools.some((tool) => tool.id === toolId)) {
+      throw new RangeError(`unknown tool ${toolId}`);
+    }
+  }
+  const upgrades = setup.upgrades ?? [];
+  for (const upgradeId of upgrades) {
+    if (!rules.progression.store.upgrades.some((upgrade) => upgrade.id === upgradeId)) {
+      throw new RangeError(`unknown upgrade ${upgradeId}`);
+    }
+  }
+
+  const attackLevels = validateAttackLevels(hero, setup.attack_levels);
+
+  const entry = rules.combat.realtime.entry;
+  const side = setup.side ?? entry.default_side;
+  if (!entry.sides.includes(side)) {
+    throw new RangeError(`unknown entry side ${side}`);
+  }
 
   return {
     rules,
@@ -296,64 +355,105 @@ export function createRtFight(
     villain_id: villainId,
     difficulty_id: difficultyId,
     tick: 0,
-    heroes: heroes.map((setup, index) => {
-      const hero = findHero(rules, setup.hero_id);
-      if (hero === undefined) {
-        throw new RangeError(`unknown hero ${setup.hero_id}`);
-      }
-      return toRtHero(hero, heroStatsAt(hero, setup.tier), index, rules, heroRules.start_x, heroRules.start_y);
-    }),
-    field_index: 0,
+    hero: toRtHero(
+      hero,
+      heroStatsAt(hero, setup.tier),
+      side,
+      entry.hero_x[side],
+      entry.hero_y,
+      tools,
+      upgrades,
+      attackLevels,
+      rules,
+    ),
     villain: toRtVillain(villain, 1, rules),
-    synergy_gauge: rules.combat.synergy.min,
-    team_up_cooldowns: {},
     status: 'ongoing',
     damage_taken: false,
     pending_phase_transition: false,
+    entry_attack_pending: true,
     telegraph: null,
     shots: [],
-    swap_cooldown: 0,
     dodges: 0,
-    guards: 0,
+    jumps: 0,
+    crouches: 0,
+    casts: 0,
   };
+}
+
+/** The sum of every owned upgrade with this effect. */
+function upgradeTotal(rules: GameRules, owned: readonly string[], effect: StoreItem['effect']): number {
+  let total = 0;
+  for (const id of owned) {
+    const upgrade = rules.progression.store.upgrades.find((entry) => entry.id === id);
+    if (upgrade !== undefined && upgrade.effect === effect) {
+      total += upgrade.amount;
+    }
+  }
+  return total;
 }
 
 function toRtHero(
   hero: Hero,
   stats: TierStats,
-  index: number,
-  rules: GameRules,
+  side: EntrySide,
   x: number,
   y: number,
+  tools: readonly string[],
+  upgrades: readonly string[],
+  attackLevels: Readonly<Record<AbilitySlot, number>>,
+  rules: GameRules,
 ): RtHero {
+  const maxHp = Math.floor((stats.hp * (100 + upgradeTotal(rules, upgrades, 'hp_pct'))) / 100);
   return {
-    id: `hero_${index}`,
+    id: 'hero_0',
     hero_id: hero.id,
     name: hero.name,
     tier: stats.tier,
-    max_hp: stats.hp,
-    hp: stats.hp,
-    atk: stats.atk,
-    def: stats.def,
+    max_hp: maxHp,
+    hp: maxHp,
+    atk: Math.floor((stats.atk * (100 + upgradeTotal(rules, upgrades, 'atk_pct'))) / 100),
+    def: Math.floor((stats.def * (100 + upgradeTotal(rules, upgrades, 'def_pct'))) / 100),
     spd: stats.spd,
-    crit: stats.crit,
+    crit: stats.crit + upgradeTotal(rules, upgrades, 'crit_pct'),
     energy: rules.game.energy_start,
     shield: 0,
     reflect_pct: 0,
     reflect_cap: 0,
     cooldowns: { basic: 0, skill: 0, ult: 0 },
+    charges: {
+      basic: hero.kit.basic.charges,
+      skill: hero.kit.skill.charges,
+      ult: hero.kit.ult.charges,
+    },
+    attack_levels: attackLevels,
     perk_id: hero.s_rank_perk.id,
+    side,
     x,
     y,
-    move_x: 0,
-    move_y: 0,
-    dash_ticks: 0,
-    dash_x: 0,
-    dash_y: 0,
-    iframe_ticks: 0,
-    guard_ticks: 0,
-    guard_cooldown: 0,
+    jump_ticks: 0,
+    cast_lock: 0,
+    crouching: false,
+    tools,
+    upgrades,
   };
+}
+
+function validateAttackLevels(
+  hero: Hero,
+  supplied: Readonly<Partial<Record<AbilitySlot, number>>> | undefined,
+): Record<AbilitySlot, number> {
+  const levels: Record<AbilitySlot, number> = { basic: 1, skill: 1, ult: 1 };
+  for (const slot of ABILITY_SLOTS) {
+    const level = supplied?.[slot] ?? 1;
+    const ability = hero.kit[slot];
+    if (!Number.isInteger(level) || level < 1 || level > ability.max_level) {
+      throw new RangeError(
+        `attack level ${String(level)} is outside ${slot}'s 1..${String(ability.max_level)}`,
+      );
+    }
+    levels[slot] = level;
+  }
+  return levels;
 }
 
 function toRtVillain(villain: Baron | Doom, phase: number, rules: GameRules): RtVillain {
@@ -373,6 +473,7 @@ function toRtVillain(villain: Baron | Doom, phase: number, rules: GameRules): Rt
     armor_pips: 0,
     break_pips: stats.break_pips,
     stagger_ticks: 0,
+    stun_ticks: 0,
     rage: 0,
     overload_ticks: 0,
     weaknesses: stats.weaknesses,
@@ -387,16 +488,7 @@ function toRtVillain(villain: Baron | Doom, phase: number, rules: GameRules): Rt
 
 // --- Queries ---------------------------------------------------------------
 
-/** The hero currently on the field. */
-export function fieldHero(state: RtState): RtHero {
-  const hero = state.heroes[state.field_index];
-  if (hero === undefined) {
-    throw new Error('no hero on the field');
-  }
-  return hero;
-}
-
-/** The ability a hero has in a slot. */
+/** The ability the hero has in a slot. */
 export function rtAbilityFor(hero: RtHero, slot: AbilitySlot, rules: GameRules): Ability {
   const definition = findHero(rules, hero.hero_id);
   if (definition === undefined) {
@@ -405,57 +497,50 @@ export function rtAbilityFor(hero: RtHero, slot: AbilitySlot, rules: GameRules):
   return definition.kit[slot];
 }
 
-/** Whether the field hero may cast this slot right now. */
+/** Base power increased by the attack's authorized level using the contract integer formula. */
+export function rtAbilityPower(hero: RtHero, ability: Ability, slot: AbilitySlot): number {
+  const level = hero.attack_levels[slot];
+  return Math.floor((ability.power_pct * (100 + (level - 1) * ability.level_power_bonus_pct)) / 100);
+}
+
+/** The tool definition the hero carries, or undefined when it does not carry it. */
+export function rtToolFor(state: RtState, toolId: string): StoreItem | undefined {
+  if (!state.hero.tools.includes(toolId)) {
+    return undefined;
+  }
+  return state.rules.progression.store.tools.find((tool) => tool.id === toolId);
+}
+
+/** Whether the hero may cast this slot right now. */
 export function canCast(state: RtState, slot: AbilitySlot): boolean {
   if (state.status !== 'ongoing' || state.pending_phase_transition) {
     return false;
   }
-  const hero = fieldHero(state);
-  if (hero.hp <= 0 || hero.cooldowns[slot] > 0) {
+  const hero = state.hero;
+  if (hero.hp <= 0 || hero.cast_lock > 0 || hero.cooldowns[slot] > 0 || hero.charges[slot] <= 0) {
     return false;
   }
   return hero.energy >= rtAbilityFor(hero, slot, state.rules).energy_cost;
 }
 
-/** Whether the field hero may dash right now. */
-export function canDash(state: RtState): boolean {
-  const hero = fieldHero(state);
-  return state.status === 'ongoing' && hero.hp > 0 && hero.dash_ticks === 0 && hero.iframe_ticks === 0;
+/** Whether the hero may jump right now. */
+export function canJump(state: RtState): boolean {
+  return state.status === 'ongoing' && state.hero.hp > 0 && state.hero.jump_ticks === 0;
 }
 
-/** Whether the field hero may raise a guard right now. */
-export function canGuard(state: RtState): boolean {
-  const hero = fieldHero(state);
-  return state.status === 'ongoing' && hero.hp > 0 && hero.guard_cooldown === 0;
+/** Whether the hero may take or leave a crouch right now. */
+export function canCrouch(state: RtState, active: boolean): boolean {
+  return (
+    state.status === 'ongoing' &&
+    state.hero.hp > 0 &&
+    state.hero.jump_ticks === 0 &&
+    state.hero.crouching !== active
+  );
 }
 
-/** Whether a Team-Up may be fired right now. */
-export function canRtTeamUp(state: RtState, synergyId: string): boolean {
-  const teamUp = state.rules.combat.team_up;
-  const synergy = state.rules.synergies.find((entry) => entry.id === synergyId);
-  if (synergy === undefined || state.status !== 'ongoing' || state.pending_phase_transition) {
-    return false;
-  }
-  if ((state.team_up_cooldowns[synergyId] ?? 0) > 0) {
-    return false;
-  }
-  if (state.synergy_gauge < teamUp.gauge_cost) {
-    return false;
-  }
-  if (teamUp.requires_full_gauge && state.synergy_gauge < state.rules.combat.synergy.max) {
-    return false;
-  }
-  const present = new Set(state.heroes.filter((hero) => hero.hp > 0).map((hero) => hero.hero_id));
-  return synergy.heroes.every((id) => present.has(id));
-}
-
-/** Whether the hero at this party index may be swapped in right now. */
-export function canRtSwap(state: RtState, index: number): boolean {
-  if (state.status !== 'ongoing' || state.pending_phase_transition || state.swap_cooldown > 0) {
-    return false;
-  }
-  const hero = state.heroes[index];
-  return hero !== undefined && hero.hp > 0 && index !== state.field_index;
+/** Whether the hero may spend this tool right now. */
+export function canUseTool(state: RtState, toolId: string): boolean {
+  return state.status === 'ongoing' && state.hero.hp > 0 && rtToolFor(state, toolId) !== undefined;
 }
 
 /** The villain's current move, for a Doom phase; barons have none. */
@@ -471,7 +556,7 @@ export function rtVillainMove(state: RtState): VillainMove | null {
   return phase.moves[state.villain.move_index % phase.moves.length] ?? null;
 }
 
-/** Whether the villain is Broken: it takes break damage and cannot start an attack. */
+/** Whether the villain is Broken: it takes break damage. It still attacks. */
 export function isRtBroken(state: RtState): boolean {
   return state.villain.stagger_ticks > 0;
 }
@@ -480,6 +565,22 @@ export function isRtBroken(state: RtState): boolean {
 export function rtTurnsTaken(state: RtState): number {
   const turnTicks = state.rules.combat.realtime.turn_ticks;
   return Math.ceil(state.tick / turnTicks);
+}
+
+/** Whether the posture the hero is holding avoids an attack of this kind. */
+export function postureAvoids(
+  rules: GameRules,
+  hero: RtHero,
+  kind: VillainPattern['kind'],
+): 'jump' | 'crouch' | null {
+  const postures = rules.combat.realtime.postures;
+  if (hero.jump_ticks > 0 && postures.jump_avoids.includes(kind)) {
+    return 'jump';
+  }
+  if (hero.crouching && postures.crouch_avoids.includes(kind)) {
+    return 'crouch';
+  }
+  return null;
 }
 
 // --- The tick --------------------------------------------------------------
@@ -502,8 +603,8 @@ export function stepRt(state: RtState, actions: readonly RtAction[]): RtResult {
   for (const action of actions) {
     working = applyAction(working, action, events);
   }
-  working = moveHero(working);
   working = tickTimers(working, events);
+  working = resolveEntryAttack(working, events);
   working = advanceShots(working, events);
   working = advanceVillain(working, events);
   working = settleRt(working, events);
@@ -516,60 +617,37 @@ export function stepRt(state: RtState, actions: readonly RtAction[]): RtResult {
 function applyAction(state: RtState, action: RtAction, events: RtEvent[]): RtState {
   switch (action.kind) {
     case 'phase_complete':
-      return { ...state, villain: { ...state.villain, invulnerable: false }, pending_phase_transition: false };
-
-    case 'move':
-      return withHero(state, fieldHero(state).id, { move_x: action.dx, move_y: action.dy });
-
-    case 'dash': {
-      if (!canDash(state)) {
-        throw new Error('dash is not available');
-      }
-      const hero = fieldHero(state);
-      const rules = state.rules.combat.realtime.hero;
-      events.push({ type: 'dash_started', hero_id: hero.id });
-      return withHero(state, hero.id, {
-        dash_ticks: rules.dash_ticks,
-        dash_x: action.dx,
-        dash_y: action.dy,
-        iframe_ticks: rules.iframe_ticks,
-      });
-    }
-
-    case 'guard': {
-      if (!canGuard(state)) {
-        throw new Error('guard is not available');
-      }
-      const hero = fieldHero(state);
-      const rules = state.rules.combat.realtime.hero;
-      events.push({ type: 'guard_raised', hero_id: hero.id });
       return {
-        ...withHero(state, hero.id, {
-          guard_ticks: rules.guard_ticks,
-          guard_cooldown: rules.guard_cooldown_ticks,
-        }),
-        guards: state.guards + 1,
+        ...state,
+        villain: { ...state.villain, invulnerable: false },
+        pending_phase_transition: false,
+      };
+
+    case 'jump': {
+      if (!canJump(state)) {
+        throw new Error('jump is not available');
+      }
+      events.push({ type: 'jump_started', hero_id: state.hero.id });
+      return {
+        ...state,
+        hero: {
+          ...state.hero,
+          jump_ticks: state.rules.combat.realtime.hero.jump_ticks,
+          crouching: false,
+        },
+        jumps: state.jumps + 1,
       };
     }
 
-    case 'swap': {
-      if (!canRtSwap(state, action.hero)) {
-        throw new Error(`swap to ${String(action.hero)} is not available`);
+    case 'crouch': {
+      if (!canCrouch(state, action.active)) {
+        throw new Error('crouch is not available');
       }
-      const next = state.heroes[action.hero];
-      if (next === undefined) {
-        throw new RangeError(`no hero at index ${String(action.hero)}`);
-      }
-      const cooldown = state.rules.combat.hot_swap.cooldown_turns * state.rules.combat.realtime.turn_ticks;
-      events.push({ type: 'swapped', hero_id: next.id });
+      events.push({ type: 'crouch_changed', hero_id: state.hero.id, active: action.active });
       return {
         ...state,
-        field_index: action.hero,
-        swap_cooldown: cooldown,
-        // The incoming hero arrives where the outgoing one stood.
-        heroes: state.heroes.map((hero) =>
-          hero.id === next.id ? { ...hero, x: fieldHero(state).x, y: fieldHero(state).y } : hero,
-        ),
+        hero: { ...state.hero, crouching: action.active },
+        crouches: state.crouches + (action.active ? 1 : 0),
       };
     }
 
@@ -577,168 +655,156 @@ function applyAction(state: RtState, action: RtAction, events: RtEvent[]): RtSta
       if (!canCast(state, action.slot)) {
         throw new Error(`cannot cast ${action.slot}`);
       }
-      const hero = fieldHero(state);
+      const hero = state.hero;
       const ability = rtAbilityFor(hero, action.slot, state.rules);
       const part = findBodyPart(state.rules, action.part);
-      const turnTicks = state.rules.combat.realtime.turn_ticks;
-      events.push({ type: 'cast', hero_id: hero.id, ability_id: ability.id, part_id: part.id });
       events.push({
-        type: 'projectile_launched',
+        type: 'cast',
         hero_id: hero.id,
-        ticks: state.rules.combat.realtime.projectile.hero_travel_ticks,
+        ability_id: ability.id,
+        archetype: ability.archetype,
+        part_id: part.id,
       });
+      events.push({ type: 'projectile_launched', hero_id: hero.id, ticks: ability.travel_ticks });
+      const charges = hero.charges[action.slot] - 1;
+      if (charges === 0) {
+        events.push({
+          type: 'attack_reload_started',
+          hero_id: hero.id,
+          slot: action.slot,
+          ticks: ability.reload_ticks,
+        });
+      }
       return {
-        ...withHero(state, hero.id, {
+        ...state,
+        hero: {
+          ...hero,
           energy: clampEnergy(hero.energy - ability.energy_cost + ability.energy_gain, state.rules),
-          cooldowns: { ...hero.cooldowns, [action.slot]: ability.cooldown_turns * turnTicks },
-        }),
+          charges: { ...hero.charges, [action.slot]: charges },
+          // The magazine refills as one unit, so the whole reload starts on the last charge.
+          cooldowns: { ...hero.cooldowns, [action.slot]: charges === 0 ? ability.reload_ticks : 0 },
+          // Every cast starts the same lock, so no slot can be chained into a stream.
+          cast_lock: state.rules.combat.realtime.hero.cast_interval_ticks,
+        },
         shots: [
           ...state.shots,
           {
             hero_id: hero.id,
             slot: action.slot,
             part_id: part.id,
-            ticks_left: state.rules.combat.realtime.projectile.hero_travel_ticks,
+            ticks_left: ability.travel_ticks,
+            total_ticks: ability.travel_ticks,
           },
         ],
+        casts: state.casts + 1,
       };
     }
 
-    case 'team_up':
-      return performRtTeamUp(state, action.synergy_id, events);
+    case 'tool':
+      return spendTool(state, action.tool_id, events);
   }
-}
-
-function withHero(state: RtState, heroId: string, patch: Partial<RtHero>): RtState {
-  return {
-    ...state,
-    heroes: state.heroes.map((hero) => (hero.id === heroId ? { ...hero, ...patch } : hero)),
-  };
 }
 
 function clampEnergy(energy: number, rules: GameRules): number {
   return Math.max(0, Math.min(rules.game.energy_max, energy));
 }
 
-function performRtTeamUp(state: RtState, synergyId: string, events: RtEvent[]): RtState {
-  if (!canRtTeamUp(state, synergyId)) {
-    throw new Error(`team-up ${synergyId} is not available`);
+function spendTool(state: RtState, toolId: string, events: RtEvent[]): RtState {
+  const tool = rtToolFor(state, toolId);
+  if (!canUseTool(state, toolId) || tool === undefined) {
+    throw new Error(`tool ${toolId} is not available`);
   }
-  const synergy = state.rules.synergies.find((entry) => entry.id === synergyId);
-  if (synergy === undefined) {
-    throw new RangeError(`unknown synergy ${synergyId}`);
-  }
-  const actor = fieldHero(state);
-  events.push({ type: 'team_up_used', synergy_id: synergy.id, actor_id: actor.id });
-  let working = state;
-
-  if ((synergy.power_pct ?? 0) > 0) {
-    working = strikeVillainRt(
-      working,
-      actor,
-      {
-        id: synergy.id,
-        name: synergy.name,
-        power_pct: synergy.power_pct ?? 0,
-        cooldown_turns: synergy.cooldown_turns,
-        energy_cost: 0,
-        energy_gain: 0,
-        break_pips: synergy.break_pips ?? 0,
-        target: 'all',
-      },
-      findBodyPart(state.rules),
-      events,
-    );
-  }
-
-  if (synergy.shield_hp !== undefined) {
-    const amount = synergy.shield_hp;
-    working = {
-      ...working,
-      heroes: working.heroes.map((hero) =>
-        hero.hp > 0 ? { ...hero, shield: hero.shield + amount } : hero,
-      ),
-    };
-    for (const hero of working.heroes) {
-      if (hero.hp > 0) {
-        events.push({ type: 'shield_gained', target_id: hero.id, amount });
-      }
-    }
-  }
-
-  if (synergy.reflect_pct !== undefined && synergy.reflect_cap !== undefined) {
-    const { reflect_pct: pct, reflect_cap: cap } = synergy;
-    working = {
-      ...working,
-      heroes: working.heroes.map((hero) =>
-        hero.hp > 0 && pct > hero.reflect_pct ? { ...hero, reflect_pct: pct, reflect_cap: cap } : hero,
-      ),
-    };
-  }
-
-  const cost = state.rules.combat.team_up.gauge_cost;
-  const turnTicks = state.rules.combat.realtime.turn_ticks;
-  working = {
-    ...working,
-    synergy_gauge: working.synergy_gauge - cost,
-    team_up_cooldowns: {
-      ...working.team_up_cooldowns,
-      [synergyId]: synergy.cooldown_turns * turnTicks,
-    },
+  const hero = state.hero;
+  events.push({ type: 'tool_used', hero_id: hero.id, tool_id: tool.id, effect: tool.effect });
+  const spent: RtState = {
+    ...state,
+    hero: { ...hero, tools: hero.tools.filter((id) => id !== tool.id) },
   };
-  events.push({ type: 'synergy_changed', amount: -cost, total: working.synergy_gauge });
-  return working;
-}
 
-// --- Movement and timers ---------------------------------------------------
-
-function moveHero(state: RtState): RtState {
-  const hero = fieldHero(state);
-  const rules = state.rules.combat.realtime.hero;
-  const dashing = hero.dash_ticks > 0;
-  const speed = dashing ? rules.dash_speed : rules.move_speed;
-  const dx = dashing ? hero.dash_x : hero.move_x;
-  const dy = dashing ? hero.dash_y : hero.move_y;
-
-  const x = clamp(hero.x + dx * speed, rules.radius, rules.arena_width - rules.radius);
-  const y = clamp(hero.y + dy * speed, rules.radius, rules.arena_height - rules.radius);
-  if (x === hero.x && y === hero.y) {
-    return state;
+  switch (tool.effect) {
+    case 'heal_pct': {
+      const healed = Math.min(hero.max_hp, hero.hp + Math.floor((hero.max_hp * tool.amount) / 100));
+      events.push({ type: 'healed', target_id: hero.id, amount: healed - hero.hp });
+      return { ...spent, hero: { ...spent.hero, hp: healed } };
+    }
+    case 'shield_hp':
+      events.push({ type: 'shield_gained', target_id: hero.id, amount: tool.amount });
+      return { ...spent, hero: { ...spent.hero, shield: hero.shield + tool.amount } };
+    case 'stun_ticks':
+      return {
+        ...spent,
+        villain: { ...spent.villain, stun_ticks: tool.amount },
+        // A stun cancels whatever the villain was winding up.
+        telegraph: null,
+      };
+    case 'strike_pct':
+      return strikeVillainRt(
+        spent,
+        hero,
+        {
+          id: tool.id,
+          name: tool.name,
+          archetype: 'blast',
+          travel_ticks: 0,
+          power_pct: tool.amount,
+          cooldown_turns: 0,
+          // A tool strike is immediate, one-use and independent of attack levels.
+          charges: 1,
+          reload_ticks: 1,
+          level_power_bonus_pct: 0,
+          max_level: 1,
+          level_costs: [],
+          energy_cost: 0,
+          energy_gain: 0,
+          break_pips: 0,
+          target: 'single',
+          pierce_shield: true,
+        },
+        findBodyPart(state.rules),
+        events,
+      );
+    default:
+      throw new Error(`tool ${toolId} has no fight effect`);
   }
-  return withHero(state, hero.id, { x, y });
 }
 
-function clamp(value: number, low: number, high: number): number {
-  return Math.max(low, Math.min(high, value));
-}
+// --- Timers ----------------------------------------------------------------
 
 function tickTimers(state: RtState, events: RtEvent[]): RtState {
-  const heroes = state.heroes.map((hero) => {
-    const guardEnded = hero.guard_ticks === 1;
-    if (guardEnded) {
-      events.push({ type: 'guard_ended', hero_id: hero.id });
+  const hero = state.hero;
+  const cooldowns = tickDownCooldowns(hero.cooldowns);
+  const charges = { ...hero.charges };
+  for (const slot of ABILITY_SLOTS) {
+    if (hero.cooldowns[slot] > 0 && cooldowns[slot] === 0) {
+      charges[slot] = rtAbilityFor(hero, slot, state.rules).charges;
+      events.push({ type: 'attack_reloaded', hero_id: hero.id, slot });
     }
-    return {
-      ...hero,
-      cooldowns: tickDownCooldowns(hero.cooldowns),
-      dash_ticks: Math.max(0, hero.dash_ticks - 1),
-      iframe_ticks: Math.max(0, hero.iframe_ticks - 1),
-      guard_ticks: Math.max(0, hero.guard_ticks - 1),
-      guard_cooldown: Math.max(0, hero.guard_cooldown - 1),
-    };
-  });
+  }
+  const nextHero: RtHero = {
+    ...hero,
+    cooldowns,
+    charges,
+    jump_ticks: Math.max(0, hero.jump_ticks - 1),
+    cast_lock: Math.max(0, hero.cast_lock - 1),
+  };
 
-  const teamUpCooldowns: Record<string, number> = {};
-  for (const [id, ticks] of Object.entries(state.team_up_cooldowns)) {
-    teamUpCooldowns[id] = Math.max(0, ticks - 1);
+  let villain = state.villain;
+  if (villain.stagger_ticks > 0) {
+    const remaining = villain.stagger_ticks - 1;
+    if (remaining === 0) {
+      events.push({ type: 'stagger_ended', target_id: villain.id });
+    }
+    villain = { ...villain, stagger_ticks: remaining };
+  }
+  if (villain.stun_ticks > 0) {
+    const remaining = villain.stun_ticks - 1;
+    if (remaining === 0) {
+      events.push({ type: 'stun_ended', target_id: villain.id });
+    }
+    villain = { ...villain, stun_ticks: remaining };
   }
 
-  return {
-    ...state,
-    heroes,
-    team_up_cooldowns: teamUpCooldowns,
-    swap_cooldown: Math.max(0, state.swap_cooldown - 1),
-  };
+  return { ...state, hero: nextHero, villain };
 }
 
 function tickDownCooldowns(
@@ -751,7 +817,54 @@ function tickDownCooldowns(
   return next;
 }
 
-// --- Hero projectiles ------------------------------------------------------
+// --- The entry strike ------------------------------------------------------
+
+/**
+ * Entering the villain's side is an attack. It lands on the contract's entry part for
+ * that side, a fixed number of ticks after the fight opens, so it is part of the replay
+ * without being a decision.
+ */
+function resolveEntryAttack(state: RtState, events: RtEvent[]): RtState {
+  if (!state.entry_attack_pending || state.tick < state.rules.combat.realtime.entry.entry_attack_ticks) {
+    return state;
+  }
+  const entry = state.rules.combat.realtime.entry;
+  const partId = entry.entry_attack_part[state.hero.side];
+  const part = findBodyPart(state.rules, partId);
+  events.push({
+    type: 'entry_attack_landed',
+    hero_id: state.hero.id,
+    side: state.hero.side,
+    part_id: part.id,
+  });
+  const working: RtState = { ...state, entry_attack_pending: false };
+  return strikeVillainRt(
+    working,
+    working.hero,
+    {
+      id: 'entry_strike',
+      name: 'Entry Strike',
+      archetype: 'melee',
+      travel_ticks: 0,
+      power_pct: entry.entry_attack_power_pct,
+      cooldown_turns: 0,
+      // The entry strike is automatic and independent of the hero's attack magazines.
+      charges: 1,
+      reload_ticks: 1,
+      level_power_bonus_pct: 0,
+      max_level: 1,
+      level_costs: [],
+      energy_cost: 0,
+      energy_gain: 0,
+      break_pips: entry.entry_attack_break_pips,
+      target: 'single',
+    },
+    part,
+    events,
+  );
+}
+
+// --- Hero attacks ----------------------------------------------------------
 
 function advanceShots(state: RtState, events: RtEvent[]): RtState {
   if (state.shots.length === 0) {
@@ -766,19 +879,32 @@ function advanceShots(state: RtState, events: RtEvent[]): RtState {
       remaining.push({ ...shot, ticks_left: shot.ticks_left - 1 });
       continue;
     }
-    const hero = working.heroes.find((entry) => entry.id === shot.hero_id);
-    if (hero === undefined) {
-      continue;
+    const baseAbility = rtAbilityFor(working.hero, shot.slot, working.rules);
+    const ability = {
+      ...baseAbility,
+      power_pct: rtAbilityPower(working.hero, baseAbility, shot.slot),
+    };
+    const part = findBodyPart(working.rules, shot.part_id);
+    const strikes = ability.strikes ?? 1;
+    events.push({
+      type: 'ability_landed',
+      hero_id: working.hero.id,
+      ability_id: ability.id,
+      strikes,
+    });
+    // A multi-strike ability splits its power between its strikes, and only the first
+    // one carries the armor damage, so a ricochet wears the armor down once.
+    const strikePower = Math.floor(ability.power_pct / strikes);
+    for (let index = 0; index < strikes; index += 1) {
+      working = strikeVillainRt(
+        working,
+        working.hero,
+        index === 0 ? ability : { ...ability, power_pct: strikePower, break_pips: 0 },
+        part,
+        events,
+      );
     }
-    const ability = rtAbilityFor(hero, shot.slot, working.rules);
-    events.push({ type: 'ability_landed', hero_id: hero.id, ability_id: ability.id });
-    working = strikeVillainRt(working, hero, ability, findBodyPart(working.rules, shot.part_id), events);
-    working = applyHeroSelfEffects(working, hero.id, ability, events);
-    working = addSynergy(
-      working,
-      working.rules.combat.synergy.gain_by_slot[shot.slot],
-      events,
-    );
+    working = applyHeroSelfEffects(working, ability, events);
   }
 
   return { ...working, shots: remaining };
@@ -821,7 +947,7 @@ function strikeVillainRt(
     body_part_pct: part.damage_pct,
   });
 
-  const blocked = Math.min(working.villain.shield, damage);
+  const blocked = ability.pierce_shield === true ? 0 : Math.min(working.villain.shield, damage);
   const hpDamage = damage - blocked;
   const villain: RtVillain = {
     ...working.villain,
@@ -856,29 +982,19 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
-function applyHeroSelfEffects(
-  state: RtState,
-  heroId: string,
-  ability: Ability,
-  events: RtEvent[],
-): RtState {
+function applyHeroSelfEffects(state: RtState, ability: Ability, events: RtEvent[]): RtState {
   let working = state;
 
   if (ability.shield_hp !== undefined) {
     const amount = ability.shield_hp;
-    working = withHero(working, heroId, {
-      shield: (working.heroes.find((hero) => hero.id === heroId)?.shield ?? 0) + amount,
-    });
-    events.push({ type: 'shield_gained', target_id: heroId, amount });
+    working = { ...working, hero: { ...working.hero, shield: working.hero.shield + amount } };
+    events.push({ type: 'shield_gained', target_id: working.hero.id, amount });
   }
 
   if (ability.heal_hp !== undefined) {
-    const caster = working.heroes.find((hero) => hero.id === heroId);
-    if (caster !== undefined) {
-      const healed = Math.min(caster.max_hp, caster.hp + ability.heal_hp);
-      working = withHero(working, heroId, { hp: healed });
-      events.push({ type: 'healed', target_id: heroId, amount: ability.heal_hp });
-    }
+    const healed = Math.min(working.hero.max_hp, working.hero.hp + ability.heal_hp);
+    working = { ...working, hero: { ...working.hero, hp: healed } };
+    events.push({ type: 'healed', target_id: working.hero.id, amount: ability.heal_hp });
   }
 
   return working;
@@ -886,10 +1002,13 @@ function applyHeroSelfEffects(
 
 // --- The villain -----------------------------------------------------------
 
+/**
+ * The villain's own clock. Nothing the hero does pauses it: a cast, a jump and a broken
+ * armor all leave the attack timer running. Only an EMP stun holds the next attack back.
+ */
 function advanceVillain(state: RtState, events: RtEvent[]): RtState {
   let working = state;
 
-  // Overload runs on its own clock whether or not the villain is staggered.
   if (working.villain.overload_ticks > 0) {
     const remaining = working.villain.overload_ticks - 1;
     let villain: RtVillain = { ...working.villain, overload_ticks: remaining };
@@ -907,19 +1026,7 @@ function advanceVillain(state: RtState, events: RtEvent[]): RtState {
     return advanceTelegraph(working, events);
   }
 
-  // A Broken villain cannot attack: its timer stands still while the stagger runs down.
-  if (working.villain.stagger_ticks > 0) {
-    const remaining = working.villain.stagger_ticks - 1;
-    if (remaining === 0) {
-      events.push({ type: 'stagger_ended', target_id: working.villain.id });
-    }
-    return {
-      ...working,
-      villain: { ...working.villain, stagger_ticks: remaining },
-    };
-  }
-
-  if (working.pending_phase_transition) {
+  if (working.villain.stun_ticks > 0 || working.pending_phase_transition) {
     return working;
   }
 
@@ -932,14 +1039,17 @@ function advanceVillain(state: RtState, events: RtEvent[]): RtState {
 }
 
 function startTelegraph(state: RtState, events: RtEvent[]): RtState {
-  const hero = fieldHero(state);
+  const hero = state.hero;
   const patterns = state.rules.combat.realtime.patterns;
-  const pattern = patterns[state.villain.pattern_index % patterns.length];
+  const move = rtVillainMove(state);
+  const named = move?.pattern_id === undefined
+    ? undefined
+    : patterns.find((entry) => entry.id === move.pattern_id);
+  const pattern = named ?? patterns[state.villain.pattern_index % patterns.length];
   if (pattern === undefined) {
     throw new Error('the contract has no villain pattern');
   }
 
-  const move = rtVillainMove(state);
   const collapse = state.rules.combat.beyonder_collapse;
   const isCollapse = move !== null && move.id === collapse.move_id;
   const power = move === null ? state.rules.combat.villain_attack.baron_power_pct : move.power_pct;
@@ -961,11 +1071,13 @@ function startTelegraph(state: RtState, events: RtEvent[]): RtState {
     kind: pattern.kind,
     power_pct: power,
     ticks_left: pattern.telegraph_ticks,
+    total_ticks: pattern.telegraph_ticks,
     x: hero.x,
     y: hero.y,
     half_width: pattern.half_width ?? 0,
     radius: pattern.radius ?? 0,
     travel_ticks: pattern.travel_ticks ?? 0,
+    launched: false,
     unblockable: false,
   };
   events.push({
@@ -978,7 +1090,7 @@ function startTelegraph(state: RtState, events: RtEvent[]): RtState {
 }
 
 function startCollapse(state: RtState, events: RtEvent[]): RtState {
-  const hero = fieldHero(state);
+  const hero = state.hero;
   const villainRules = state.rules.combat.realtime.villain;
   const patterns = state.rules.combat.realtime.patterns;
   const widest = patterns.reduce((best, pattern) => Math.max(best, pattern.radius ?? 0), 0);
@@ -996,11 +1108,13 @@ function startCollapse(state: RtState, events: RtEvent[]): RtState {
     kind: 'slam',
     power_pct: rtVillainMove(state)?.power_pct ?? state.rules.combat.villain_attack.baron_power_pct,
     ticks_left: state.villain.collapse_countdown,
+    total_ticks: state.villain.collapse_countdown,
     x: hero.x,
     y: hero.y,
     half_width: 0,
     radius: widest,
     travel_ticks: 0,
+    launched: false,
     unblockable: true,
   };
   events.push({
@@ -1032,51 +1146,52 @@ function advanceTelegraph(state: RtState, events: RtEvent[]): RtState {
 
   // The telegraph is over. A volley leaves the villain and lands travel_ticks later;
   // every other shape lands now.
-  if (telegraph.kind === 'volley' && telegraph.travel_ticks > 0) {
+  if (telegraph.kind === 'volley' && telegraph.travel_ticks > 0 && !telegraph.launched) {
     events.push({ type: 'villain_projectile_launched', ticks: telegraph.travel_ticks });
     return {
       ...state,
-      telegraph: { ...telegraph, ticks_left: telegraph.travel_ticks },
+      telegraph: {
+        ...telegraph,
+        ticks_left: telegraph.travel_ticks,
+        total_ticks: telegraph.travel_ticks,
+        launched: true,
+      },
     };
   }
 
   return resolveAttack(state, telegraph, events);
 }
 
+/**
+ * The attack lands on the hero's entry zone. The hero cannot leave it, so the only
+ * question is whether the posture it is holding is the one the contract names for this
+ * attack's kind.
+ */
 function resolveAttack(state: RtState, telegraph: RtTelegraph, events: RtEvent[]): RtState {
-  const hero = fieldHero(state);
-  events.push({ type: 'attack_landed', pattern_id: telegraph.pattern_id, kind: telegraph.kind });
+  const hero = state.hero;
+  events.push({
+    type: 'attack_landed',
+    pattern_id: telegraph.pattern_id,
+    kind: telegraph.kind,
+    x: telegraph.x,
+    y: telegraph.y,
+    half_width: telegraph.half_width,
+    radius: telegraph.radius,
+  });
 
-  const inZone =
-    telegraph.kind === 'beam'
-      ? Math.abs(hero.y - telegraph.y) <= telegraph.half_width
-      : withinRadius(hero.x, hero.y, telegraph.x, telegraph.y, telegraph.radius);
-
-  if (!inZone) {
-    events.push({ type: 'dodged', target_id: hero.id, reason: 'zone' });
+  const avoided = telegraph.unblockable ? null : postureAvoids(state.rules, hero, telegraph.kind);
+  if (avoided !== null) {
+    events.push({ type: 'dodged', target_id: hero.id, reason: avoided });
     return { ...state, telegraph: null, dodges: state.dodges + 1 };
   }
-  if (hero.iframe_ticks > 0) {
-    events.push({ type: 'dodged', target_id: hero.id, reason: 'iframe' });
-    return { ...state, telegraph: null, dodges: state.dodges + 1 };
-  }
 
-  const total = telegraph.unblockable
-    ? villainHit(state, hero, telegraph.power_pct, true, false, events)
-    : villainHit(state, hero, telegraph.power_pct, false, telegraph.kind === 'beam', events);
+  const hit = villainHit(state, hero, telegraph.power_pct, telegraph.unblockable, events);
 
   if (telegraph.pattern_id === state.rules.combat.beyonder_collapse.move_id) {
     events.push({ type: 'collapse_resolved', damage: lastDamageTo(hero.id, events) });
   }
 
-  return { ...total, telegraph: null };
-}
-
-/** Squared distance, so the comparison never touches a float. */
-function withinRadius(x: number, y: number, cx: number, cy: number, radius: number): boolean {
-  const dx = x - cx;
-  const dy = y - cy;
-  return dx * dx + dy * dy <= radius * radius;
+  return { ...hit, telegraph: null };
 }
 
 function lastDamageTo(targetId: string, events: readonly RtEvent[]): number {
@@ -1094,7 +1209,6 @@ function villainHit(
   target: RtHero,
   powerPct: number,
   unblockable: boolean,
-  beam: boolean,
   events: RtEvent[],
 ): RtState {
   const roll = nextPercent(state.prng, clampPercent(state.villain.crit));
@@ -1117,14 +1231,8 @@ function villainHit(
     body_part_pct: 100,
   });
 
-  const guarded = target.guard_ticks > 0;
-  const mitigation = working.rules.combat.realtime.hero.guard_mitigation_pct;
-  const afterGuard = guarded ? Math.floor((damage * (100 - mitigation)) / 100) : damage;
-  const blocked = unblockable ? 0 : Math.min(target.shield, afterGuard);
-  const hpDamage = afterGuard - blocked;
-  if (guarded) {
-    events.push({ type: 'guarded', target_id: target.id, amount: damage - afterGuard });
-  }
+  const blocked = unblockable ? 0 : Math.min(target.shield, damage);
+  const hpDamage = damage - blocked;
 
   const hero: RtHero = {
     ...target,
@@ -1145,17 +1253,8 @@ function villainHit(
 
   let villain = working.villain;
   const perk = rtPerkFor(working.rules, target.hero_id);
-  const beamReflect = guarded && beam ? working.rules.combat.defense.beam_reflect_pct : 0;
-  const reflectPct =
-    (perk?.reflect_pct ?? 0) +
-    target.reflect_pct +
-    beamReflect +
-    (guarded ? working.rules.combat.realtime.hero.guard_reflect_pct : 0);
-  const reflectCap = Math.max(
-    perk?.reflect_cap ?? 0,
-    target.reflect_cap,
-    beamReflect > 0 ? working.rules.combat.defense.beam_reflect_cap : 0,
-  );
+  const reflectPct = (perk?.reflect_pct ?? 0) + target.reflect_pct;
+  const reflectCap = Math.max(perk?.reflect_cap ?? 0, target.reflect_cap);
   if (reflectPct > 0 && !villain.invulnerable) {
     const reflected = calcCapReflect(calcMitigated(damage, target.def), reflectPct, reflectCap);
     if (reflected > 0) {
@@ -1166,7 +1265,7 @@ function villainHit(
 
   working = {
     ...working,
-    heroes: working.heroes.map((entry) => (entry.id === target.id ? hero : entry)),
+    hero,
     villain,
     damage_taken: working.damage_taken || hpDamage > 0,
   };
@@ -1211,11 +1310,10 @@ function addArmorPips(state: RtState, amount: number, events: RtEvent[]): RtStat
     villain: {
       ...state.villain,
       armor_pips: armor.pips_reset_on_break ? 0 : total,
+      // Broken is a damage window, not a pause: the villain's attack timer keeps running.
       stagger_ticks: state.rules.combat.realtime.villain.stagger_ticks,
       collapse_countdown: countdown,
     },
-    // A break cancels whatever the villain was winding up.
-    telegraph: null,
   };
 }
 
@@ -1240,16 +1338,6 @@ function addRage(state: RtState, amount: number, events: RtEvent[]): RtState {
       overload_ticks: state.rules.combat.realtime.villain.overload_ticks,
     },
   };
-}
-
-function addSynergy(state: RtState, amount: number, events: RtEvent[]): RtState {
-  const gauge = state.rules.combat.synergy;
-  const total = Math.min(gauge.max, Math.max(gauge.min, state.synergy_gauge + amount));
-  if (total === state.synergy_gauge) {
-    return state;
-  }
-  events.push({ type: 'synergy_changed', amount, total });
-  return { ...state, synergy_gauge: total };
 }
 
 // --- End of fight ----------------------------------------------------------
@@ -1279,6 +1367,7 @@ function settleRt(state: RtState, events: RtEvent[]): RtState {
           weaknesses: stats.weaknesses,
           armor_pips: 0,
           stagger_ticks: 0,
+          stun_ticks: 0,
           move_index: 0,
           collapse_countdown: null,
           invulnerable,
@@ -1296,7 +1385,7 @@ function settleRt(state: RtState, events: RtEvent[]): RtState {
     return { ...working, status: 'won' };
   }
 
-  if (working.heroes.every((hero) => hero.hp === 0)) {
+  if (working.hero.hp === 0) {
     events.push({ type: 'fight_ended', status: 'lost' });
     return { ...working, status: 'lost' };
   }
@@ -1314,7 +1403,7 @@ function rtPhaseCount(state: RtState): number {
 
 // --- Scoring ---------------------------------------------------------------
 
-/** Score, assist score and rank for a won real-time fight. */
+/** Score, assist score and rank for a won duel. */
 export function scoreRtFight(state: RtState): {
   readonly score: number;
   readonly assist_score: number;

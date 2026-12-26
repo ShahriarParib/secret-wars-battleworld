@@ -1466,7 +1466,7 @@ describe('replay', () => {
 
   it('rejects an aim token with an unknown part only when the fight applies it', () => {
     const text =
-      'swb-replay/1|1.0.0|ultron_prime|STANDARD|1|iron_man_mk85:0|a00:tail';
+      `swb-replay/1|${rules.contract_version}|ultron_prime|STANDARD|1|iron_man_mk85:0|a00:tail`;
     const decoded = decodeReplay(text);
 
     expect(decoded.actions[0]).toEqual({ kind: 'ability', hero: 0, slot: 'basic', part: 'tail' });
@@ -1678,6 +1678,15 @@ describe('state machine', () => {
       ok: false,
       reason: 'unknown villain nobody',
     });
+  });
+
+  it('opens Doom only when the server explicitly enables the development override', () => {
+    const machine = transition(createGameMachine(rules, [], true), { type: 'START' });
+
+    expect(canSelectVillain(machine.context, DOOM_ID)).toEqual({ ok: true, state: 'HERO_SELECT' });
+    expect(transition(machine, { type: 'BATTLE_SELECTED', villain_id: DOOM_ID }).state).toBe(
+      'HERO_SELECT',
+    );
   });
 
   it('takes exactly one hero into the domain', () => {

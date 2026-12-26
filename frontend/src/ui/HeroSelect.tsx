@@ -9,8 +9,16 @@
 
 import type { GameRules } from '../engine/rules';
 import type { Progression } from '../engine/progression';
-import { heroProgress, taskClaimed, tasksForHero, tierForLevel } from '../engine/progression';
+import { heroRigKind } from '../game/vfx/vectorRigs';
+import {
+  heroProgress,
+  roundTasks,
+  taskClaimed,
+  taskRoundFor,
+  tierForLevel,
+} from '../engine/progression';
 import styles from './HeroSelect.module.css';
+import { RigPortrait } from './RigPortrait';
 
 export interface HeroSelectProps {
   readonly rules: GameRules;
@@ -41,8 +49,9 @@ export function HeroSelect({ rules, progression, villainName, onChoose, onBack }
         {rules.heroes.map((hero) => {
           const record = heroProgress(progression, hero.id);
           const level = record?.level ?? 1;
-          const tasks = tasksForHero(rules, hero.id);
-          const done = tasks.filter((task) => taskClaimed(progression, task)).length;
+          const round = taskRoundFor(rules, progression, hero.id);
+          const tasks = roundTasks(rules, round);
+          const done = tasks.filter((task) => taskClaimed(round, task)).length;
           return (
             <li key={hero.id}>
               <button
@@ -53,13 +62,16 @@ export function HeroSelect({ rules, progression, villainName, onChoose, onBack }
                   onChoose(hero.id);
                 }}
               >
+                <span className={styles.portraitFrame}>
+                  <RigPortrait kind={heroRigKind(hero.id)} tier={tierForLevel(level)} />
+                </span>
                 <span className={styles.cardName}>{hero.name}</span>
                 <span className={styles.cardTitle}>{hero.title}</span>
                 <span className={styles.cardMeta}>
                   Level {level} · Tier {tierForLevel(level)} · {record?.points ?? 0} pts
                 </span>
                 <span className={styles.cardMeta}>
-                  Tasks {done} / {tasks.length}
+                  Task round {round.round} · {done} / {tasks.length} cleared
                 </span>
                 <span className={styles.cardTags}>{hero.tags.join(' · ')}</span>
               </button>

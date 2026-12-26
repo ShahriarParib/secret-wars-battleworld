@@ -314,7 +314,7 @@ describe('rigs', () => {
 
   it('covers every action without throwing', () => {
     for (const kind of RIG_KINDS) {
-      for (const action of ['idle', 'strike', 'charge', 'hit', 'ko'] as const) {
+      for (const action of ['idle', 'strike', 'charge', 'hit', 'ko', 'jump', 'crouch'] as const) {
         const target = recordingContext();
         drawRig(
           target.ctx,
@@ -446,8 +446,9 @@ describe('VfxDirector', () => {
     expect(target.saveCount()).toBe(target.restoreCount());
   });
 
-  it('shouts only the three comic words', () => {
-    expect([...ONOMATOPOEIA]).toEqual(['ZAP-POW!', 'CRAAACK!', 'CLANG!']);
+  it('gives every contract attack its own comic word', () => {
+    expect(new Set(ONOMATOPOEIA).size).toBe(ONOMATOPOEIA.length);
+    expect(ONOMATOPOEIA).toEqual(expect.arrayContaining(['ZAP-POW!', 'CLANG!', 'TICK-TOCK!']));
   });
 });
 

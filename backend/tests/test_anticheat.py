@@ -53,7 +53,7 @@ def _token(
     match_id: str = "match-1",
     player_id: str = "player-1",
     seed: int = SEED,
-    rules_version: str = "1.0.0",
+    rules_version: str = "1.4.0",
     issued_at: datetime | None = None,
     ttl_seconds: int = 3600,
     secret: str = SECRET,
@@ -497,7 +497,7 @@ def test_a_replay_with_an_impossible_action_is_rejected() -> None:
     replay = Replay(
         version=1,
         setup=ReplaySetup(
-            contract_version="1.0.0",
+            contract_version=rules()["contract_version"],
             villain_id=VILLAIN,
             difficulty_id=DIFFICULTY,
             seed=SEED,
@@ -518,7 +518,7 @@ def test_a_replay_that_never_finishes_is_rejected() -> None:
     replay = Replay(
         version=1,
         setup=ReplaySetup(
-            contract_version="1.0.0",
+            contract_version=rules()["contract_version"],
             villain_id=VILLAIN,
             difficulty_id=DIFFICULTY,
             seed=SEED,

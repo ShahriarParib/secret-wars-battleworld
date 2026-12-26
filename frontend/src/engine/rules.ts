@@ -29,15 +29,61 @@ export interface TierStats {
   readonly crit: number;
 }
 
+/** How an ability reaches the villain. Each archetype resolves differently in the engine. */
+export type AbilityArchetype =
+  | 'blast'
+  | 'beam'
+  | 'charged_blast'
+  | 'melee'
+  | 'ricochet'
+  | 'counter'
+  | 'cleave'
+  | 'lightning'
+  | 'bifrost'
+  | 'bolt'
+  | 'portal'
+  | 'time';
+
+export const ABILITY_ARCHETYPES: readonly AbilityArchetype[] = [
+  'blast',
+  'beam',
+  'charged_blast',
+  'melee',
+  'ricochet',
+  'counter',
+  'cleave',
+  'lightning',
+  'bifrost',
+  'bolt',
+  'portal',
+  'time',
+];
+
 export interface Ability {
   readonly id: string;
   readonly name: string;
+  readonly archetype: AbilityArchetype;
+  /** Ticks the attack spends travelling from the hero to the villain. */
+  readonly travel_ticks: number;
   readonly power_pct: number;
   readonly cooldown_turns: number;
+  /** Uses available before the attack must reload. */
+  readonly charges: number;
+  /** Ticks the whole magazine takes to refill. */
+  readonly reload_ticks: number;
+  /** Power gained per level above one, in percent of the base power. */
+  readonly level_power_bonus_pct: number;
+  readonly max_level: number;
+  /** Coin cost for each level after level one. */
+  readonly level_costs: readonly number[];
   readonly energy_cost: number;
   readonly energy_gain: number;
   readonly break_pips: number;
   readonly target: TargetKind;
+  /** A ricochet lands this many times, splitting its power between them. */
+  readonly strikes?: number;
+  /** A piercing attack ignores the villain's shield. */
+  readonly pierce_shield?: boolean;
   readonly shield_hp?: number;
   readonly heal_hp?: number;
 }
@@ -104,6 +150,10 @@ export interface TrialRankCutoffs {
   readonly B: number;
   readonly C: number;
 }
+
+/** Ranks a hero trial can award. Trials never award `S+`. */
+export type TrialRank = 'S' | 'A' | 'B' | 'C';
+export const TRIAL_RANKS: readonly TrialRank[] = ['S', 'A', 'B', 'C'];
 
 /**
  * Tuning for the Arc Calibration mini-game.
@@ -215,6 +265,8 @@ export interface VillainMove {
   readonly name: string;
   readonly power_pct: number;
   readonly target: TargetKind;
+  /** The real-time attack shape that carries this move. */
+  readonly pattern_id?: string;
   readonly unblockable?: boolean;
   readonly description?: string;
 }
@@ -285,7 +337,9 @@ export interface Constants {
 }
 
 /** What a finished fight counts towards a hero's task. */
-export type TaskMetric = 'wins' | 'dodges' | 'guards' | 'casts';
+export type TaskMetric = 'task_games';
+
+export const TASK_METRICS: readonly TaskMetric[] = ['task_games'];
 
 /** One per-hero task: a metric to reach, and what reaching it pays once. */
 export interface ProgressionTask {
@@ -294,6 +348,8 @@ export interface ProgressionTask {
   readonly name: string;
   readonly description: string;
   readonly metric: TaskMetric;
+  /** The dedicated mini-game this task opens. */
+  readonly game_id: string;
   readonly goal: number;
   readonly reward_coins: number;
   readonly reward_points: number;
@@ -305,11 +361,66 @@ export interface ProgressionRewards {
   readonly coins_per_1000_score: number;
   readonly points_per_win: number;
   readonly points_per_dodge: number;
-  readonly points_per_guard: number;
   readonly note: string;
 }
 
-/** Coins, levels, points and tasks: everything a profile persists between fights. */
+/** How a round of tasks is dealt and what clearing one pays. */
+export interface TaskRoundRules {
+  readonly tasks_per_round: number;
+  readonly round_clear_bonus_coins: number;
+  readonly round_clear_bonus_points: number;
+  readonly note: string;
+}
+
+/** How the verified hero task games are completed. */
+export interface TaskGameRules {
+  readonly completion_rank: TrialRank;
+  readonly note: string;
+}
+
+/** What a store item does when it is bought or used. */
+export type StoreEffect =
+  | 'heal_pct'
+  | 'strike_pct'
+  | 'stun_ticks'
+  | 'shield_hp'
+  | 'hp_pct'
+  | 'atk_pct'
+  | 'def_pct'
+  | 'crit_pct';
+
+export const STORE_EFFECTS: readonly StoreEffect[] = [
+  'heal_pct',
+  'strike_pct',
+  'stun_ticks',
+  'shield_hp',
+  'hp_pct',
+  'atk_pct',
+  'def_pct',
+  'crit_pct',
+];
+
+/** One thing coins can buy. */
+export interface StoreItem {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly effect: StoreEffect;
+  readonly amount: number;
+  readonly price: number;
+}
+
+/** The store: consumable tools and permanent per-hero upgrades. */
+export interface StoreRules {
+  readonly note: string;
+  readonly tools: readonly StoreItem[];
+  readonly tools_per_fight: number;
+  readonly tools_note: string;
+  readonly upgrades: readonly StoreItem[];
+  readonly upgrades_note: string;
+}
+
+/** Coins, levels, points, task rounds and the store: everything a profile persists. */
 export interface ProgressionRules {
   readonly note: string;
   readonly max_level: number;
@@ -318,8 +429,11 @@ export interface ProgressionRules {
   readonly level_up_cost: readonly number[];
   readonly level_up_cost_note: string;
   readonly rewards: ProgressionRewards;
+  readonly task_rounds: TaskRoundRules;
+  readonly task_games: TaskGameRules;
   readonly tasks: readonly ProgressionTask[];
   readonly tasks_note: string;
+  readonly store: StoreRules;
 }
 
 export interface TurnQueueRules {
@@ -441,21 +555,38 @@ export interface VillainPattern {
   readonly travel_ticks?: number;
 }
 
-/** Movement, dash and guard numbers for the hero on the field. */
+/** The stage the two fixed positions are drawn in, and the hero's hit circle. */
 export interface RealtimeHeroRules {
   readonly arena_width: number;
   readonly arena_height: number;
-  readonly start_x: number;
-  readonly start_y: number;
   readonly radius: number;
-  readonly move_speed: number;
-  readonly dash_speed: number;
-  readonly dash_ticks: number;
-  readonly iframe_ticks: number;
-  readonly guard_mitigation_pct: number;
-  readonly guard_ticks: number;
-  readonly guard_cooldown_ticks: number;
-  readonly guard_reflect_pct: number;
+  readonly jump_ticks: number;
+  /** The shortest gap between two of the hero's casts, in ticks. */
+  readonly cast_interval_ticks: number;
+  readonly note: string;
+}
+
+/** The side of the villain a hero enters from. */
+export type EntrySide = 'left' | 'right';
+export const ENTRY_SIDES: readonly EntrySide[] = ['left', 'right'];
+
+/** Fixed entry zones, and the strike that entering performs. */
+export interface EntryRules {
+  readonly sides: readonly EntrySide[];
+  readonly default_side: EntrySide;
+  readonly hero_x: Readonly<Record<EntrySide, number>>;
+  readonly hero_y: number;
+  readonly entry_attack_power_pct: number;
+  readonly entry_attack_break_pips: number;
+  readonly entry_attack_ticks: number;
+  readonly entry_attack_part: Readonly<Record<EntrySide, string>>;
+  readonly note: string;
+}
+
+/** Which attack kinds each posture avoids. */
+export interface PostureRules {
+  readonly jump_avoids: readonly VillainPattern['kind'][];
+  readonly crouch_avoids: readonly VillainPattern['kind'][];
   readonly note: string;
 }
 
@@ -484,7 +615,9 @@ export interface RealtimeRules {
   readonly turn_ticks_note: string;
   readonly hero: RealtimeHeroRules;
   readonly villain: RealtimeVillainRules;
+  readonly entry: EntryRules;
   readonly projectile: RealtimeProjectileRules;
+  readonly postures: PostureRules;
   readonly patterns: readonly VillainPattern[];
   readonly patterns_note: string;
 }
@@ -649,12 +782,27 @@ function parseAbility(raw: unknown, path: string): Ability {
   const ability: Ability = {
     id: str(source['id'], `${path}.id`),
     name: str(source['name'], `${path}.name`),
+    archetype: oneOf(source['archetype'], ABILITY_ARCHETYPES, `${path}.archetype`),
+    travel_ticks: int(source['travel_ticks'], `${path}.travel_ticks`),
     power_pct: int(source['power_pct'], `${path}.power_pct`),
     cooldown_turns: int(source['cooldown_turns'], `${path}.cooldown_turns`),
+    charges: int(source['charges'], `${path}.charges`),
+    reload_ticks: int(source['reload_ticks'], `${path}.reload_ticks`),
+    level_power_bonus_pct: int(source['level_power_bonus_pct'], `${path}.level_power_bonus_pct`),
+    max_level: int(source['max_level'], `${path}.max_level`),
+    level_costs: array(source['level_costs'], `${path}.level_costs`).map((entry, index) =>
+      int(entry, `${path}.level_costs[${index}]`),
+    ),
     energy_cost: int(source['energy_cost'], `${path}.energy_cost`),
     energy_gain: int(source['energy_gain'], `${path}.energy_gain`),
     break_pips: int(source['break_pips'], `${path}.break_pips`),
     target: oneOf(source['target'], ['single', 'all'] as const, `${path}.target`),
+    ...(source['strikes'] === undefined
+      ? {}
+      : { strikes: int(source['strikes'], `${path}.strikes`) }),
+    ...(source['pierce_shield'] === undefined
+      ? {}
+      : { pierce_shield: bool(source['pierce_shield'], `${path}.pierce_shield`) }),
     ...(source['shield_hp'] === undefined
       ? {}
       : { shield_hp: int(source['shield_hp'], `${path}.shield_hp`) }),
@@ -963,6 +1111,9 @@ function parseMove(raw: unknown, path: string): VillainMove {
   if (source['unblockable'] !== undefined) {
     move['unblockable'] = bool(source['unblockable'], `${path}.unblockable`);
   }
+  if (source['pattern_id'] !== undefined) {
+    move['pattern_id'] = str(source['pattern_id'], `${path}.pattern_id`);
+  }
   if (source['description'] !== undefined) {
     move['description'] = str(source['description'], `${path}.description`);
   }
@@ -1172,6 +1323,11 @@ function parseRealtime(raw: unknown, path: string): RealtimeRules {
   const hero = record(source['hero'], `${path}.hero`);
   const villain = record(source['villain'], `${path}.villain`);
   const projectile = record(source['projectile'], `${path}.projectile`);
+  const entry = record(source['entry'], `${path}.entry`);
+  const postures = record(source['postures'], `${path}.postures`);
+  const heroX = record(entry['hero_x'], `${path}.entry.hero_x`);
+  const entryPart = record(entry['entry_attack_part'], `${path}.entry.entry_attack_part`);
+  const patternKinds = ['beam', 'slam', 'volley'] as const;
 
   return {
     note: parseNote(source, path),
@@ -1180,23 +1336,9 @@ function parseRealtime(raw: unknown, path: string): RealtimeRules {
     hero: {
       arena_width: int(hero['arena_width'], `${path}.hero.arena_width`),
       arena_height: int(hero['arena_height'], `${path}.hero.arena_height`),
-      start_x: int(hero['start_x'], `${path}.hero.start_x`),
-      start_y: int(hero['start_y'], `${path}.hero.start_y`),
       radius: int(hero['radius'], `${path}.hero.radius`),
-      move_speed: int(hero['move_speed'], `${path}.hero.move_speed`),
-      dash_speed: int(hero['dash_speed'], `${path}.hero.dash_speed`),
-      dash_ticks: int(hero['dash_ticks'], `${path}.hero.dash_ticks`),
-      iframe_ticks: int(hero['iframe_ticks'], `${path}.hero.iframe_ticks`),
-      guard_mitigation_pct: int(
-        hero['guard_mitigation_pct'],
-        `${path}.hero.guard_mitigation_pct`,
-      ),
-      guard_ticks: int(hero['guard_ticks'], `${path}.hero.guard_ticks`),
-      guard_cooldown_ticks: int(
-        hero['guard_cooldown_ticks'],
-        `${path}.hero.guard_cooldown_ticks`,
-      ),
-      guard_reflect_pct: int(hero['guard_reflect_pct'], `${path}.hero.guard_reflect_pct`),
+      jump_ticks: int(hero['jump_ticks'], `${path}.hero.jump_ticks`),
+      cast_interval_ticks: int(hero['cast_interval_ticks'], `${path}.hero.cast_interval_ticks`),
       note: parseNote(hero, `${path}.hero`),
     },
     villain: {
@@ -1215,9 +1357,45 @@ function parseRealtime(raw: unknown, path: string): RealtimeRules {
       ),
       note: parseNote(villain, `${path}.villain`),
     },
+    entry: {
+      sides: array(entry['sides'], `${path}.entry.sides`).map((side, index) =>
+        oneOf(side, ENTRY_SIDES, `${path}.entry.sides[${index}]`),
+      ),
+      default_side: oneOf(entry['default_side'], ENTRY_SIDES, `${path}.entry.default_side`),
+      hero_x: {
+        left: int(heroX['left'], `${path}.entry.hero_x.left`),
+        right: int(heroX['right'], `${path}.entry.hero_x.right`),
+      },
+      hero_y: int(entry['hero_y'], `${path}.entry.hero_y`),
+      entry_attack_power_pct: int(
+        entry['entry_attack_power_pct'],
+        `${path}.entry.entry_attack_power_pct`,
+      ),
+      entry_attack_break_pips: int(
+        entry['entry_attack_break_pips'],
+        `${path}.entry.entry_attack_break_pips`,
+      ),
+      entry_attack_ticks: int(entry['entry_attack_ticks'], `${path}.entry.entry_attack_ticks`),
+      entry_attack_part: {
+        left: str(entryPart['left'], `${path}.entry.entry_attack_part.left`),
+        right: str(entryPart['right'], `${path}.entry.entry_attack_part.right`),
+      },
+      note: parseNote(entry, `${path}.entry`),
+    },
     projectile: {
       hero_travel_ticks: int(projectile['hero_travel_ticks'], `${path}.projectile.hero_travel_ticks`),
       note: parseNote(projectile, `${path}.projectile`),
+    },
+    postures: {
+      jump_avoids: array(postures['jump_avoids'], `${path}.postures.jump_avoids`).map(
+        (kind, index) =>
+          oneOf(kind, patternKinds, `${path}.postures.jump_avoids[${index}]`),
+      ),
+      crouch_avoids: array(postures['crouch_avoids'], `${path}.postures.crouch_avoids`).map(
+        (kind, index) =>
+          oneOf(kind, patternKinds, `${path}.postures.crouch_avoids[${index}]`),
+      ),
+      note: parseNote(postures, `${path}.postures`),
     },
     patterns: array(source['patterns'], `${path}.patterns`).map((entry, index) => {
       const patternPath = `${path}.patterns[${index}]`;
@@ -1227,7 +1405,7 @@ function parseRealtime(raw: unknown, path: string): RealtimeRules {
       const travelTicks = optionalInt(pattern, 'travel_ticks', patternPath);
       return {
         id: str(pattern['id'], `${patternPath}.id`),
-        kind: oneOf(pattern['kind'], ['beam', 'slam', 'volley'] as const, `${patternPath}.kind`),
+        kind: oneOf(pattern['kind'], patternKinds, `${patternPath}.kind`),
         power_pct: int(pattern['power_pct'], `${patternPath}.power_pct`),
         telegraph_ticks: int(pattern['telegraph_ticks'], `${patternPath}.telegraph_ticks`),
         ...(halfWidth === undefined ? {} : { half_width: halfWidth }),
@@ -1258,16 +1436,32 @@ function parseProgressionTask(raw: unknown, path: string): ProgressionTask {
     hero_id: str(source['hero_id'], `${path}.hero_id`),
     name: str(source['name'], `${path}.name`),
     description: str(source['description'], `${path}.description`),
-    metric: oneOf(source['metric'], ['wins', 'dodges', 'guards', 'casts'] as const, `${path}.metric`),
+    metric: oneOf(source['metric'], TASK_METRICS, `${path}.metric`),
+    game_id: str(source['game_id'], `${path}.game_id`),
     goal: int(source['goal'], `${path}.goal`),
     reward_coins: int(source['reward_coins'], `${path}.reward_coins`),
     reward_points: int(source['reward_points'], `${path}.reward_points`),
   };
 }
 
+function parseStoreItem(raw: unknown, path: string): StoreItem {
+  const source = record(raw, path);
+  return {
+    id: str(source['id'], `${path}.id`),
+    name: str(source['name'], `${path}.name`),
+    description: str(source['description'], `${path}.description`),
+    effect: oneOf(source['effect'], STORE_EFFECTS, `${path}.effect`),
+    amount: int(source['amount'], `${path}.amount`),
+    price: int(source['price'], `${path}.price`),
+  };
+}
+
 function parseProgression(raw: unknown, path: string): ProgressionRules {
   const source = record(raw, path);
   const rewards = record(source['rewards'], `${path}.rewards`);
+  const rounds = record(source['task_rounds'], `${path}.task_rounds`);
+  const taskGames = record(source['task_games'], `${path}.task_games`);
+  const store = record(source['store'], `${path}.store`);
   return {
     note: str(source['note'], `${path}.note`),
     max_level: int(source['max_level'], `${path}.max_level`),
@@ -1281,13 +1475,44 @@ function parseProgression(raw: unknown, path: string): ProgressionRules {
       coins_per_1000_score: int(rewards['coins_per_1000_score'], `${path}.rewards.coins_per_1000_score`),
       points_per_win: int(rewards['points_per_win'], `${path}.rewards.points_per_win`),
       points_per_dodge: int(rewards['points_per_dodge'], `${path}.rewards.points_per_dodge`),
-      points_per_guard: int(rewards['points_per_guard'], `${path}.rewards.points_per_guard`),
       note: str(rewards['note'], `${path}.rewards.note`),
+    },
+    task_rounds: {
+      tasks_per_round: int(rounds['tasks_per_round'], `${path}.task_rounds.tasks_per_round`),
+      round_clear_bonus_coins: int(
+        rounds['round_clear_bonus_coins'],
+        `${path}.task_rounds.round_clear_bonus_coins`,
+      ),
+      round_clear_bonus_points: int(
+        rounds['round_clear_bonus_points'],
+        `${path}.task_rounds.round_clear_bonus_points`,
+      ),
+      note: str(rounds['note'], `${path}.task_rounds.note`),
+    },
+    task_games: {
+      completion_rank: oneOf(
+        taskGames['completion_rank'],
+        TRIAL_RANKS,
+        `${path}.task_games.completion_rank`,
+      ),
+      note: str(taskGames['note'], `${path}.task_games.note`),
     },
     tasks: array(source['tasks'], `${path}.tasks`).map((task, index) =>
       parseProgressionTask(task, `${path}.tasks[${index}]`),
     ),
     tasks_note: str(source['tasks_note'], `${path}.tasks_note`),
+    store: {
+      note: str(store['note'], `${path}.store.note`),
+      tools: array(store['tools'], `${path}.store.tools`).map((tool, index) =>
+        parseStoreItem(tool, `${path}.store.tools[${index}]`),
+      ),
+      tools_per_fight: int(store['tools_per_fight'], `${path}.store.tools_per_fight`),
+      tools_note: str(store['tools_note'], `${path}.store.tools_note`),
+      upgrades: array(store['upgrades'], `${path}.store.upgrades`).map((upgrade, index) =>
+        parseStoreItem(upgrade, `${path}.store.upgrades[${index}]`),
+      ),
+      upgrades_note: str(store['upgrades_note'], `${path}.store.upgrades_note`),
+    },
   };
 }
 
@@ -1537,15 +1762,32 @@ function assertCrossReferences(rules: GameRules): void {
   if (realtime.turn_ticks <= 0) {
     throw new RulesContractError('rules.combat.realtime.turn_ticks must be positive');
   }
-  if (realtime.hero.iframe_ticks < realtime.hero.dash_ticks) {
-    throw new RulesContractError(
-      'rules.combat.realtime.hero.iframe_ticks must cover the dash it protects',
-    );
+  if (realtime.hero.jump_ticks <= 0) {
+    throw new RulesContractError('rules.combat.realtime.hero.jump_ticks must be positive');
   }
-  if (realtime.hero.guard_cooldown_ticks < realtime.hero.guard_ticks) {
-    throw new RulesContractError(
-      'rules.combat.realtime.hero.guard_cooldown_ticks must cover guard_ticks',
-    );
+  // Every entry side needs a zone inside the stage, or a hero would stand off-screen.
+  for (const side of realtime.entry.sides) {
+    const x = realtime.entry.hero_x[side];
+    if (x <= 0 || x >= realtime.hero.arena_width) {
+      throw new RulesContractError(
+        `rules.combat.realtime.entry.hero_x.${side} must sit inside the arena`,
+      );
+    }
+    if (!rules.combat.body_parts.parts.some((part) => part.id === realtime.entry.entry_attack_part[side])) {
+      throw new RulesContractError(
+        `rules.combat.realtime.entry.entry_attack_part.${side} is not a body part`,
+      );
+    }
+  }
+  // A posture that avoids nothing, or a kind that never appears, would make the duel
+  // unwinnable or trivially safe, so both lists must name real pattern kinds.
+  const patternKinds = new Set(realtime.patterns.map((pattern) => pattern.kind));
+  for (const kind of [...realtime.postures.jump_avoids, ...realtime.postures.crouch_avoids]) {
+    if (!patternKinds.has(kind)) {
+      throw new RulesContractError(
+        `rules.combat.realtime.postures names ${kind}, which no pattern uses`,
+      );
+    }
   }
   if (realtime.patterns.length === 0) {
     throw new RulesContractError('rules.combat.realtime.patterns must not be empty');

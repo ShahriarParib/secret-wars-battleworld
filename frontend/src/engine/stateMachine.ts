@@ -19,11 +19,13 @@ export type GameStateId =
   | 'BATTLEWORLD'
   | 'HERO_SELECT'
   | 'HERO_CARD'
+  | 'TASK_GAME'
   | 'TRIAL'
   | 'BATTLE_INTRO'
   | 'FIGHT'
   | 'RESULT'
   | 'REPLAY'
+  | 'STORE'
   | 'LEADERBOARD';
 
 /** All states, in flow order. */
@@ -32,11 +34,13 @@ export const GAME_STATES: readonly GameStateId[] = [
   'BATTLEWORLD',
   'HERO_SELECT',
   'HERO_CARD',
+  'TASK_GAME',
   'TRIAL',
   'BATTLE_INTRO',
   'FIGHT',
   'RESULT',
   'REPLAY',
+  'STORE',
   'LEADERBOARD',
 ];
 
@@ -45,6 +49,8 @@ export type GameEvent =
   | { readonly type: 'START' }
   | { readonly type: 'BATTLE_SELECTED'; readonly villain_id: string }
   | { readonly type: 'HERO_SELECTED'; readonly hero_id: string }
+  | { readonly type: 'TASK_SELECTED'; readonly task_id: string }
+  | { readonly type: 'TASK_DONE' }
   | { readonly type: 'CARD_CONFIRMED' }
   | { readonly type: 'TRIAL_SELECTED'; readonly trial_id: string }
   | { readonly type: 'TRIAL_DONE' }
@@ -53,6 +59,8 @@ export type GameEvent =
   | { readonly type: 'WATCH_REPLAY' }
   | { readonly type: 'REPLAY_DONE' }
   | { readonly type: 'SHOW_LEADERBOARD' }
+  | { readonly type: 'SHOW_STORE' }
+  | { readonly type: 'BACK_TO_CARD' }
   | { readonly type: 'BACK_TO_TITLE' }
   | { readonly type: 'BACK_TO_MAP' }
   | { readonly type: 'BACK' }
@@ -66,9 +74,13 @@ export type TransitionResult =
 export interface GameContext {
   readonly rules: GameRules;
   readonly defeated_baron_ids: readonly string[];
+  /** Development-only override supplied by the server; never inferred from progress. */
+  readonly demo_unlock_all_domains: boolean;
   readonly selected_villain_id: string | null;
   /** The one hero the player took into the domain, or null outside a run. */
   readonly selected_hero_id: string | null;
+  /** The task whose dedicated game is open, or null outside one. */
+  readonly selected_task_id: string | null;
   /** The trial the player is inside, or null outside one. */
   readonly selected_trial_id: string | null;
 }
@@ -100,14 +112,17 @@ export function doomstadtLockMessage(rules: GameRules): string {
 export function createGameMachine(
   rules: GameRules,
   defeatedBaronIds: readonly string[] = [],
+  demoUnlockAllDomains = false,
 ): GameMachine {
   return {
     state: 'TITLE',
     context: {
       rules,
       defeated_baron_ids: [...defeatedBaronIds],
+      demo_unlock_all_domains: demoUnlockAllDomains,
       selected_villain_id: null,
       selected_hero_id: null,
+      selected_task_id: null,
       selected_trial_id: null,
     },
     history: ['TITLE'],
@@ -134,7 +149,10 @@ export function canSelectVillain(
   if (villainId !== doomId(context.rules)) {
     return { ok: true, state: 'HERO_SELECT' };
   }
-  if (isDoomstadtUnlocked(context.rules, context.defeated_baron_ids)) {
+  if (
+    context.demo_unlock_all_domains ||
+    isDoomstadtUnlocked(context.rules, context.defeated_baron_ids)
+  ) {
     return { ok: true, state: 'HERO_SELECT' };
   }
   return { ok: false, reason: doomstadtLockMessage(context.rules) };
@@ -185,6 +203,12 @@ function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefine
       return 'HERO_SELECT';
     case 'HERO_CARD::CARD_CONFIRMED':
       return 'BATTLE_INTRO';
+    case 'HERO_CARD::TASK_SELECTED':
+      return 'TASK_GAME';
+    case 'TASK_GAME::TASK_DONE':
+      return 'HERO_CARD';
+    case 'TASK_GAME::BACK':
+      return 'HERO_CARD';
     case 'BATTLEWORLD::TRIAL_SELECTED':
       return 'TRIAL';
     case 'TRIAL::TRIAL_DONE':
@@ -209,6 +233,16 @@ function plainNext(state: GameStateId, event: GameEvent): GameStateId | undefine
       return 'RESULT';
     case 'REPLAY::BACK':
       return 'RESULT';
+    // The store is opened from the map or from a hero card. It returns to the map, or to
+    // the hero card it was opened from when the application says so.
+    case 'BATTLEWORLD::SHOW_STORE':
+      return 'STORE';
+    case 'HERO_CARD::SHOW_STORE':
+      return 'STORE';
+    case 'STORE::BACK':
+      return 'BATTLEWORLD';
+    case 'STORE::BACK_TO_CARD':
+      return 'HERO_CARD';
     case 'LEADERBOARD::BACK':
       return 'TITLE';
     case 'LEADERBOARD::BACK_TO_TITLE':
@@ -267,7 +301,9 @@ export function transition(machine: GameMachine, event: GameEvent): GameMachine 
     context:
       event.type === 'TRIAL_SELECTED'
         ? { ...machine.context, selected_trial_id: event.trial_id }
-        : machine.context,
+        : event.type === 'TASK_SELECTED'
+          ? { ...machine.context, selected_task_id: event.task_id }
+          : machine.context,
     history: [...machine.history, next],
   };
 }
@@ -338,6 +374,8 @@ export function isReachable(from: GameStateId, target: GameStateId): boolean {
 const ALL_EVENTS: readonly GameEvent[] = [
   { type: 'START' },
   { type: 'CARD_CONFIRMED' },
+  { type: 'TASK_SELECTED', task_id: '' },
+  { type: 'TASK_DONE' },
   { type: 'TRIAL_SELECTED', trial_id: '' },
   { type: 'TRIAL_DONE' },
   { type: 'INTRO_DONE' },
@@ -345,6 +383,8 @@ const ALL_EVENTS: readonly GameEvent[] = [
   { type: 'WATCH_REPLAY' },
   { type: 'REPLAY_DONE' },
   { type: 'SHOW_LEADERBOARD' },
+  { type: 'SHOW_STORE' },
+  { type: 'BACK_TO_CARD' },
   { type: 'BACK_TO_TITLE' },
   { type: 'BACK_TO_MAP' },
   { type: 'BACK' },

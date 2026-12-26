@@ -1,5 +1,5 @@
 /**
- * Deterministic recording and playback for real-time fights.
+ * Deterministic recording and playback for real-time duels.
  *
  * A replay is the setup, the number of ticks the fight ran for, and the ordered list of
  * decisions with the tick each was taken on. It stores no derived state — no hp, no
@@ -7,23 +7,32 @@
  * code. A replay that reproduces the original fight is proof the engine is
  * deterministic; one that does not is a bug, not a rounding difference.
  *
+ * The setup carries everything the engine needs to rebuild the opening state: the seed,
+ * the hero and the tier it fights at, the side of the villain it entered from, the tools
+ * it carried into the fight and the upgrades it owns. Every one of those changes what the
+ * engine can derive, so every one of them is part of the wire format and the server
+ * checks the whole setup against the match it opened.
+ *
  * Playback feeds each tick's actions to `stepRt`, so the server reaches the same state
  * the client did by taking the same steps. Nothing here reads a clock or a global.
  */
 
-import type { RtAction, RtHeroSetup, RtRecordedAction, RtResult, RtState } from './realtimeEngine';
+import type { RtAction, RtHeroSetup, RtRecordedAction, RtState } from './realtimeEngine';
 import { createRtFight, stepRt } from './realtimeEngine';
 import type { AbilitySlot, GameRules } from './rules';
 import { ABILITY_SLOTS } from './rules';
 
 /** Wire-format version. Bump it whenever the encoding changes. */
-export const RT_REPLAY_VERSION = 2;
+export const RT_REPLAY_VERSION = 5;
 
 /** Revision of the real-time engine, sent with every submission. */
-export const RT_ENGINE_VERSION = '1.0.0';
+export const RT_ENGINE_VERSION = '2.0.0';
 
 /** Prefix of every encoded real-time replay. */
 export const RT_REPLAY_PREFIX = 'swb-rt';
+
+/** How many `|`-separated fields an encoded replay carries, prefix included. */
+const HEADER_FIELDS = 8;
 
 /** Thrown when a replay cannot be decoded or does not match the engine. */
 export class RtReplayError extends Error {
@@ -87,10 +96,12 @@ export function rtSetupFromState(
 
 export interface RtReplayRun {
   readonly state: RtState;
-  readonly events: readonly RtResult['events'][number][];
+  readonly events: readonly RtEvent[];
   /** The state after each tick, for frame-by-frame playback. */
   readonly frames: readonly RtState[];
 }
+
+import type { RtEvent } from './realtimeEngine';
 
 /** Rebuild a fight from its replay. Throws when the replay does not match the engine. */
 export function runRtReplay(rules: GameRules, replay: RtReplay): RtReplayRun {
@@ -111,7 +122,7 @@ export function runRtReplay(rules: GameRules, replay: RtReplay): RtReplayRun {
     replay.setup.seed,
   );
 
-  const events: RtResult['events'][number][] = [];
+  const events: RtEvent[] = [];
   const frames: RtState[] = [state];
   const byTick = new Map<number, RtAction[]>();
   for (const recorded of replay.actions) {
@@ -139,7 +150,47 @@ export function runRtReplay(rules: GameRules, replay: RtReplay): RtReplayRun {
 // --- Compact encoding ------------------------------------------------------
 
 const SLOT_INDEX: Readonly<Record<AbilitySlot, number>> = { basic: 0, skill: 1, ult: 2 };
-const AXIS: Readonly<Record<number, string>> = { [-1]: '0', 0: '1', 1: '2' };
+
+/**
+ * Encode one hero setup as `hero:side:tier:tools:upgrades`.
+ *
+ * Tools and upgrades are `+`-joined id lists, so an empty list is an empty field and the
+ * field count stays fixed whatever the hero carries.
+ */
+function encodeHero(hero: RtHeroSetup): string {
+  const side = hero.side ?? 'left';
+  const tools = (hero.tools ?? []).join('+');
+  const upgrades = (hero.upgrades ?? []).join('+');
+  const levels = ABILITY_SLOTS.map((slot) => String(hero.attack_levels?.[slot] ?? 1)).join('.');
+  return `${hero.hero_id}:${side}:${String(hero.tier)}:${tools}:${upgrades}:${levels}`;
+}
+
+function decodeHero(entry: string): RtHeroSetup {
+  const [heroId, side, tierText, toolsText, upgradesText, levelsText] = entry.split(':');
+  const tier = Number(tierText);
+  if (heroId === undefined || heroId.length === 0 || !Number.isInteger(tier)) {
+    throw new RtReplayError(`bad hero entry ${entry}`);
+  }
+  if (side !== 'left' && side !== 'right') {
+    throw new RtReplayError(`bad hero side in ${entry}`);
+  }
+  const levelValues = levelsText?.split('.').map(Number) ?? [];
+  if (levelValues.length !== ABILITY_SLOTS.length || levelValues.some((level) => !Number.isInteger(level) || level < 1)) {
+    throw new RtReplayError(`bad attack levels in ${entry}`);
+  }
+  return {
+    hero_id: heroId,
+    side,
+    tier,
+    tools: toolsText === undefined || toolsText.length === 0 ? [] : toolsText.split('+'),
+    upgrades: upgradesText === undefined || upgradesText.length === 0 ? [] : upgradesText.split('+'),
+    attack_levels: {
+      basic: levelValues[0] ?? 1,
+      skill: levelValues[1] ?? 1,
+      ult: levelValues[2] ?? 1,
+    },
+  };
+}
 
 function encodeAction(action: RtAction): string {
   switch (action.kind) {
@@ -147,40 +198,26 @@ function encodeAction(action: RtAction): string {
       return action.part === undefined
         ? `c${String(SLOT_INDEX[action.slot])}`
         : `c${String(SLOT_INDEX[action.slot])}:${action.part}`;
-    case 'move':
-      return `m${AXIS[action.dx] ?? '1'}${AXIS[action.dy] ?? '1'}`;
-    case 'dash':
-      return `d${AXIS[action.dx] ?? '1'}${AXIS[action.dy] ?? '1'}`;
-    case 'guard':
-      return 'g';
-    case 'team_up':
-      return `t${action.synergy_id}`;
-    case 'swap':
-      return `s${String(action.hero)}`;
+    case 'jump':
+      return 'j';
+    case 'crouch':
+      return action.active ? 'k1' : 'k0';
+    case 'tool':
+      return `u${action.tool_id}`;
     case 'phase_complete':
       return 'p';
   }
 }
 
-function axisOf(char: string): -1 | 0 | 1 {
-  if (char === '0') {
-    return -1;
-  }
-  if (char === '2') {
-    return 1;
-  }
-  if (char === '1') {
-    return 0;
-  }
-  throw new RtReplayError(`bad axis ${char}`);
-}
-
 function decodeAction(token: string): RtAction {
-  if (token === 'g') {
-    return { kind: 'guard' };
-  }
   if (token === 'p') {
     return { kind: 'phase_complete' };
+  }
+  if (token === 'j') {
+    return { kind: 'jump' };
+  }
+  if (token === 'k1' || token === 'k0') {
+    return { kind: 'crouch', active: token === 'k1' };
   }
 
   const cast = /^c([012])(?::([a-z][a-z0-9_]*))?$/.exec(token);
@@ -192,24 +229,9 @@ function decodeAction(token: string): RtAction {
     return cast[2] === undefined ? { kind: 'cast', slot } : { kind: 'cast', slot, part: cast[2] };
   }
 
-  const move = /^m([012])([012])$/.exec(token);
-  if (move !== null) {
-    return { kind: 'move', dx: axisOf(move[1] ?? ''), dy: axisOf(move[2] ?? '') };
-  }
-
-  const dash = /^d([012])([012])$/.exec(token);
-  if (dash !== null) {
-    return { kind: 'dash', dx: axisOf(dash[1] ?? ''), dy: axisOf(dash[2] ?? '') };
-  }
-
-  const teamUp = /^t([a-z0-9_]+)$/.exec(token);
-  if (teamUp !== null) {
-    return { kind: 'team_up', synergy_id: teamUp[1] ?? '' };
-  }
-
-  const swap = /^s(\d+)$/.exec(token);
-  if (swap !== null) {
-    return { kind: 'swap', hero: Number(swap[1]) };
+  const tool = /^u([a-z][a-z0-9_]*)$/.exec(token);
+  if (tool !== null) {
+    return { kind: 'tool', tool_id: tool[1] ?? '' };
   }
 
   throw new RtReplayError(`bad action token ${token}`);
@@ -217,7 +239,7 @@ function decodeAction(token: string): RtAction {
 
 /** Encode a replay as one compact line. */
 export function encodeRtReplay(replay: RtReplay): string {
-  const heroes = replay.setup.heroes.map((hero) => `${hero.hero_id}:${String(hero.tier)}`).join(',');
+  const heroes = replay.setup.heroes.map(encodeHero).join(',');
   const actions = replay.actions
     .map((recorded) => `${String(recorded.tick)}:${encodeAction(recorded.action)}`)
     .join(',');
@@ -236,8 +258,8 @@ export function encodeRtReplay(replay: RtReplay): string {
 /** Decode a line produced by `encodeRtReplay`. */
 export function decodeRtReplay(text: string): RtReplay {
   const parts = text.split('|');
-  if (parts.length !== 8) {
-    throw new RtReplayError(`expected 8 fields, got ${String(parts.length)}`);
+  if (parts.length !== HEADER_FIELDS) {
+    throw new RtReplayError(`expected ${String(HEADER_FIELDS)} fields, got ${String(parts.length)}`);
   }
 
   const [prefix, contractVersion, villainId, difficultyId, seedText, heroesText, ticksText, actionsText] =
@@ -266,14 +288,7 @@ export function decodeRtReplay(text: string): RtReplay {
     throw new RtReplayError(`bad tick count ${ticksText}`);
   }
 
-  const heroes = heroesText.split(',').map((entry) => {
-    const [heroId, tierText] = entry.split(':');
-    const tier = Number(tierText);
-    if (heroId === undefined || heroId.length === 0 || !Number.isInteger(tier)) {
-      throw new RtReplayError(`bad hero entry ${entry}`);
-    }
-    return { hero_id: heroId, tier };
-  });
+  const heroes = heroesText.split(',').map(decodeHero);
 
   const actions: RtRecordedAction[] =
     actionsText.length === 0

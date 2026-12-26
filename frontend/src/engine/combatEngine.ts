@@ -741,8 +741,17 @@ export function performTeamUp(state: FightState, synergyId: string, actorId: str
       {
         id: synergy.id,
         name: synergy.name,
+        // A Team-Up resolves at once, so it carries the fastest archetype and no travel.
+        archetype: 'blast',
+        travel_ticks: 1,
         power_pct: synergy.power_pct ?? 0,
         cooldown_turns: synergy.cooldown_turns,
+        // Team-Ups resolve immediately and never use a hero magazine or attack level.
+        charges: 1,
+        reload_ticks: 1,
+        level_power_bonus_pct: 0,
+        max_level: 1,
+        level_costs: [],
         energy_cost: 0,
         energy_gain: 0,
         break_pips: synergy.break_pips ?? 0,

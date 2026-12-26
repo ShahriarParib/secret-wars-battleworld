@@ -20,12 +20,15 @@ import { defaultStore } from './client';
 
 const PROGRESS_KEY = 'swb.progress.v1';
 const REVISION_KEY = 'swb.progress-revision.v1';
+const DEFEATED_BARONS_KEY = 'swb.defeated-barons.v1';
 
 export interface ProgressionStore {
   read(rules: GameRules): Progression;
   write(progression: Progression): void;
   revision(): number | null;
   writeRevision(revision: number): void;
+  defeatedBarons(): string[];
+  writeDefeatedBarons(ids: readonly string[]): void;
 }
 
 export function createProgressionStore(store: KeyValueStore = defaultStore()): ProgressionStore {
@@ -61,6 +64,25 @@ export function createProgressionStore(store: KeyValueStore = defaultStore()): P
         store.setItem(REVISION_KEY, String(revision));
       } catch {
         // Without the revision the next online write safely re-reads instead.
+      }
+    },
+    defeatedBarons() {
+      const raw = store.getItem(DEFEATED_BARONS_KEY);
+      if (raw === null) {
+        return [];
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+      } catch {
+        return [];
+      }
+    },
+    writeDefeatedBarons(ids) {
+      try {
+        store.setItem(DEFEATED_BARONS_KEY, JSON.stringify([...new Set(ids)]));
+      } catch {
+        // Losing this cache only means the next server sync must restore the campaign.
       }
     },
   };

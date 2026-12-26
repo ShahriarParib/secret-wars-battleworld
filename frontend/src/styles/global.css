@@ -140,6 +140,28 @@ button {
   min-height: 0;
 }
 
+/* The backdrop paints behind every menu; screens sit above it in their own layer. Every
+   state change slams the next screen in like a comic panel instead of swapping documents. */
+.app-screen {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 0;
+  animation: screen-enter var(--dur-mid) var(--ease-snap) both;
+}
+
+@keyframes screen-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* The service-status panel sits below the sound toggle, so the two share the top-right
    corner without overlapping. */
 .app-status {
@@ -148,6 +170,7 @@ button {
   top: calc(var(--space-4) + 2.5rem);
   width: 13rem;
   font-size: var(--text-xs);
+  z-index: 2;
 }
 
 .app-intro {
@@ -195,6 +218,13 @@ button {
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
+  transition:
+    transform var(--dur-fast) var(--ease-snap),
+    background-color var(--dur-fast) ease-out;
+}
+
+.sound-toggle:hover {
+  transform: translate(-2px, -2px);
 }
 
 .sound-toggle[aria-pressed='true'] {

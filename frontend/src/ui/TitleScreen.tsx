@@ -26,6 +26,9 @@ export interface TitleScreenProps {
   readonly profileName: string | null;
   /** The bearer token another device needs to restore this profile. */
   readonly profileToken: string | null;
+  /** Show the callsign form even when this browser already has a profile. */
+  readonly showRegistration: boolean;
+  readonly onShowRegistration: (show: boolean) => void;
 }
 
 const NAME_PATTERN = /^[A-Za-z0-9 _.-]{2,24}$/;
@@ -37,6 +40,8 @@ export function TitleScreen({
   onLeaderboard,
   profileName,
   profileToken,
+  showRegistration,
+  onShowRegistration,
 }: TitleScreenProps) {
   const [name, setName] = useState('');
   const [recoveryToken, setRecoveryToken] = useState('');
@@ -116,8 +121,9 @@ export function TitleScreen({
           Doomstadt.
         </p>
 
-        {profileName === null && (
-          <>
+        {(profileName === null || showRegistration) && (
+          <div className={styles.console}>
+            <p className={styles.consoleLabel}>Player one</p>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Callsign</span>
               <input
@@ -129,22 +135,52 @@ export function TitleScreen({
                 onChange={(event) => {
                   setName(event.target.value);
                 }}
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Recovery token</span>
-              <input
-                className={styles.input}
-                value={recoveryToken}
-                type="password"
-                autoComplete="off"
-                placeholder="Paste a token from another device"
-                onChange={(event) => {
-                  setRecoveryToken(event.target.value);
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    void start();
+                  }
                 }}
               />
             </label>
-          </>
+            <details className={styles.recovery}>
+              <summary>Recover an existing profile</summary>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Recovery token</span>
+                <input
+                  className={styles.input}
+                  value={recoveryToken}
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Paste a token from another device"
+                  onChange={(event) => {
+                    setRecoveryToken(event.target.value);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="comic-button comic-button--ghost"
+                disabled={busy || recoveryToken.trim().length === 0}
+                onClick={() => {
+                  void recover();
+                }}
+              >
+                Restore profile
+              </button>
+            </details>
+            {profileName !== null && (
+              <button
+                type="button"
+                className="comic-button comic-button--ghost"
+                disabled={busy}
+                onClick={() => {
+                  onShowRegistration(false);
+                }}
+              >
+                Keep {profileName}
+              </button>
+            )}
+          </div>
         )}
 
         {error !== null && (
@@ -164,18 +200,6 @@ export function TitleScreen({
           >
             Enter Battleworld
           </button>
-          {profileName === null && (
-            <button
-              type="button"
-              className="comic-button comic-button--ghost"
-              disabled={busy || recoveryToken.trim().length === 0}
-              onClick={() => {
-                void recover();
-              }}
-            >
-              Restore profile
-            </button>
-          )}
           <button
             type="button"
             className="comic-button comic-button--ghost"
@@ -196,6 +220,17 @@ export function TitleScreen({
             <p>Copy this recovery token. It is the only key to this profile.</p>
             <code data-testid="recovery-token">{profileToken}</code>
           </details>
+        )}
+        {profileName !== null && !showRegistration && (
+          <button
+            type="button"
+            className="comic-button comic-button--ghost"
+            onClick={() => {
+              onShowRegistration(true);
+            }}
+          >
+            Play with a new name
+          </button>
         )}
       </div>
 

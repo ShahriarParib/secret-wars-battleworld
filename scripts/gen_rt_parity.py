@@ -4,7 +4,7 @@ Run from the repository root:
 
     cd backend && uv run python ../scripts/gen_rt_parity.py
 
-Each vector is a scripted real-time fight: the setup, the list of decisions with the tick
+Each vector is a scripted real-time duel: the setup, the list of decisions with the tick
 each is taken on, and the canonical digest of the state and of the events emitted up to
 every checkpoint tick. The TypeScript engine replays the same action list and must
 produce the same digests, so a drift in either implementation fails CI instead of
@@ -21,9 +21,10 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "backend"))
@@ -41,21 +42,25 @@ def canonical(value: object) -> str:
 def state_digest(state: Any) -> dict[str, object]:
     """The parts of a state the two engines must agree on, tick for tick."""
     villain = state.villain
+    hero = state.hero
     return {
         "tick": state.tick,
         "status": state.status,
-        "field_index": state.field_index,
-        "synergy_gauge": state.synergy_gauge,
+        "prng": state.prng,
         "damage_taken": state.damage_taken,
+        "entry_attack_pending": state.entry_attack_pending,
+        "pending_phase_transition": state.pending_phase_transition,
         "dodges": state.dodges,
-        "guards": state.guards,
-        "swap_cooldown": state.swap_cooldown,
+        "jumps": state.jumps,
+        "crouches": state.crouches,
+        "casts": state.casts,
         "shots": [
             {
                 "hero_id": shot.hero_id,
                 "slot": shot.slot,
                 "part_id": shot.part_id,
                 "ticks_left": shot.ticks_left,
+                "total_ticks": shot.total_ticks,
             }
             for shot in state.shots
         ],
@@ -67,11 +72,13 @@ def state_digest(state: Any) -> dict[str, object]:
                 "kind": state.telegraph.kind,
                 "power_pct": state.telegraph.power_pct,
                 "ticks_left": state.telegraph.ticks_left,
+                "total_ticks": state.telegraph.total_ticks,
                 "x": state.telegraph.x,
                 "y": state.telegraph.y,
                 "half_width": state.telegraph.half_width,
                 "radius": state.telegraph.radius,
                 "travel_ticks": state.telegraph.travel_ticks,
+                "launched": state.telegraph.launched,
                 "unblockable": state.telegraph.unblockable,
             }
         ),
@@ -82,6 +89,7 @@ def state_digest(state: Any) -> dict[str, object]:
             "armor_pips": villain.armor_pips,
             "break_pips": villain.break_pips,
             "stagger_ticks": villain.stagger_ticks,
+            "stun_ticks": villain.stun_ticks,
             "rage": villain.rage,
             "overload_ticks": villain.overload_ticks,
             "phase": villain.phase,
@@ -91,23 +99,25 @@ def state_digest(state: Any) -> dict[str, object]:
             "attack_timer": villain.attack_timer,
             "pattern_index": villain.pattern_index,
         },
-        "heroes": [
-            {
-                "id": hero.id,
-                "hp": hero.hp,
-                "energy": hero.energy,
-                "shield": hero.shield,
-                "cooldowns": dict(hero.cooldowns),
-                "x": hero.x,
-                "y": hero.y,
-                "dash_ticks": hero.dash_ticks,
-                "iframe_ticks": hero.iframe_ticks,
-                "guard_ticks": hero.guard_ticks,
-                "guard_cooldown": hero.guard_cooldown,
-                "reflect_pct": hero.reflect_pct,
-            }
-            for hero in state.heroes
-        ],
+        "hero": {
+            "id": hero.id,
+            "hero_id": hero.hero_id,
+            "hp": hero.hp,
+            "max_hp": hero.max_hp,
+            "atk": hero.atk,
+            "def": hero.def_,
+            "crit": hero.crit,
+            "energy": hero.energy,
+            "shield": hero.shield,
+            "cooldowns": dict(hero.cooldowns),
+            "side": hero.side,
+            "x": hero.x,
+            "y": hero.y,
+            "jump_ticks": hero.jump_ticks,
+            "cast_lock": hero.cast_lock,
+            "crouching": hero.crouching,
+            "tools": list(hero.tools),
+        },
     }
 
 
@@ -115,15 +125,15 @@ def scripted(
     name: str,
     *,
     villain_id: str,
-    heroes: list[dict[str, object]],
+    hero: dict[str, object],
     difficulty_id: str,
     seed: int,
     ticks: int,
     policy: Callable[[int, Any], list[dict[str, Any]]],
     checkpoints: list[int],
 ) -> dict[str, object]:
-    """Run one scripted fight and capture a digest at each checkpoint tick."""
-    state = rt_engine.create_rt_fight(RULES, villain_id, heroes, difficulty_id, seed)
+    """Run one scripted duel and capture a digest at each checkpoint tick."""
+    state = rt_engine.create_rt_fight(RULES, villain_id, [hero], difficulty_id, seed)
 
     actions: list[dict[str, object]] = []
     frames: list[dict[str, object]] = [state_digest(state)]
@@ -149,7 +159,7 @@ def scripted(
             "villain_id": villain_id,
             "difficulty_id": difficulty_id,
             "seed": seed,
-            "heroes": heroes,
+            "heroes": [hero],
         },
         "ticks": len(frames) - 1,
         "actions": actions,
@@ -169,126 +179,189 @@ def scripted(
 # --- Policies --------------------------------------------------------------
 
 
+def _phase_interrupt(state: Any) -> list[dict[str, Any]]:
+    """Doom holds its next attack until the phase transition is acknowledged."""
+    return [{"kind": "phase_complete"}] if state.pending_phase_transition else []
+
+
+def _avoid(state: Any) -> dict[str, Any] | None:
+    """The posture the contract names for whatever the villain is winding up."""
+    telegraph = state.telegraph
+    if telegraph is None or telegraph.ticks_left > 3:
+        return None
+    postures = RULES["combat"]["realtime"]["postures"]
+    if telegraph.kind in postures["jump_avoids"] and rt_engine.can_jump(state):
+        return {"kind": "jump"}
+    if telegraph.kind in postures["crouch_avoids"] and rt_engine.can_crouch(state, True):
+        return {"kind": "crouch", "active": True}
+    return None
+
+
 def standing_caster(tick: int, state: Any) -> list[dict[str, Any]]:
-    """Cast the basic attack every 30 ticks, never moving."""
+    """Cast the basic attack on a timer and never take a posture, so the villain lands hits."""
     if state.pending_phase_transition:
-        return [{"kind": "phase_complete"}]
+        return _phase_interrupt(state)
     if tick % 30 == 0 and rt_engine.can_cast(state, "basic"):
         return [{"kind": "cast", "slot": "basic", "part": "head"}]
     return []
 
 
-def mobile_caster(tick: int, state: Any) -> list[dict[str, Any]]:
-    """Walk, dash and cast, so movement, iframes and projectiles are all exercised."""
+def posture_reader(_tick: int, state: Any) -> list[dict[str, Any]]:
+    """Cast, and take the posture each telegraph calls for, so avoidance is exercised."""
     if state.pending_phase_transition:
-        return [{"kind": "phase_complete"}]
+        return _phase_interrupt(state)
     actions: list[dict[str, Any]] = []
-    if tick % 12 == 0:
-        actions.append({"kind": "move", "dx": 1 if tick % 24 == 0 else -1, "dy": 0})
+    dodge = _avoid(state)
+    if dodge is not None:
+        actions.append(dodge)
+    # Cast whenever the contract's cast lock has run out, so the vector reaches a win.
+    if rt_engine.can_cast(state, "skill"):
+        actions.append({"kind": "cast", "slot": "skill"})
+    elif rt_engine.can_cast(state, "basic"):
+        actions.append({"kind": "cast", "slot": "basic"})
+    return actions
+
+
+def left_side_duelist(tick: int, state: Any) -> list[dict[str, Any]]:
+    """A left-side entry: the contract's entry strike breaks the villain's arm."""
+    if state.pending_phase_transition:
+        return _phase_interrupt(state)
+    actions: list[dict[str, Any]] = []
+    if tick % 55 == 10 and rt_engine.can_cast(state, "skill"):
+        actions.append({"kind": "cast", "slot": "skill", "part": "arm"})
+    if tick % 90 == 45 and rt_engine.can_crouch(state, True):
+        actions.append({"kind": "crouch", "active": True})
+    if tick % 90 == 75 and rt_engine.can_crouch(state, False):
+        actions.append({"kind": "crouch", "active": False})
+    return actions
+
+
+def right_side_duelist(tick: int, state: Any) -> list[dict[str, Any]]:
+    """A right-side entry: the contract's entry strike breaks the villain's leg."""
+    if state.pending_phase_transition:
+        return _phase_interrupt(state)
+    actions: list[dict[str, Any]] = []
+    dodge = _avoid(state)
+    if dodge is not None:
+        actions.append(dodge)
+    # One cast per tick at most: every cast starts the contract's cast lock, so a second
+    # cast in the same tick is refused by the engine.
+    if tick % 220 == 200 and rt_engine.can_cast(state, "ult"):
+        actions.append({"kind": "cast", "slot": "ult"})
+    elif tick % 35 == 5 and rt_engine.can_cast(state, "basic"):
+        actions.append({"kind": "cast", "slot": "basic", "part": "leg"})
+    return actions
+
+
+def passive(_tick: int, _state: Any) -> list[dict[str, Any]]:
+    """Never act. The villain's clock is the only thing that runs, so this pins a loss."""
+    return []
+
+
+def tool_user(tick: int, state: Any) -> list[dict[str, Any]]:
+    """Carry the store's tools in and spend them, so tool effects are pinned."""
+    if state.pending_phase_transition:
+        return _phase_interrupt(state)
+    actions: list[dict[str, Any]] = []
+    for index, tool_id in enumerate(("nano_repair_kit", "emp_charge", "aegis_plating")):
+        if tick == 120 + index * 60 and rt_engine.can_use_tool(state, tool_id):
+            actions.append({"kind": "tool", "tool_id": tool_id})
     if tick % 45 == 0 and rt_engine.can_cast(state, "basic"):
         actions.append({"kind": "cast", "slot": "basic"})
-    if tick % 60 == 5 and rt_engine.can_dash(state):
-        actions.append({"kind": "dash", "dx": 0, "dy": 1})
-    return actions
-
-
-def defender(tick: int, state: Any) -> list[dict[str, Any]]:
-    """Cast, guard and fire a Team-Up on a full party."""
-    if state.pending_phase_transition:
-        return [{"kind": "phase_complete"}]
-    actions: list[dict[str, Any]] = []
-    if tick % 40 == 0 and rt_engine.can_cast(state, "basic"):
-        actions.append({"kind": "cast", "slot": "basic", "part": "arm"})
-    if tick % 70 == 20 and rt_engine.can_guard(state):
-        actions.append({"kind": "guard"})
-    if tick % 200 == 30 and rt_engine.can_rt_team_up(state, "charged_repulsor"):
-        actions.append({"kind": "team_up", "synergy_id": "charged_repulsor"})
-    return actions
-
-
-def swapper(tick: int, state: Any) -> list[dict[str, Any]]:
-    """Cast on a timer and swap between two heroes mid-fight."""
-    if state.pending_phase_transition:
-        return [{"kind": "phase_complete"}]
-    actions: list[dict[str, Any]] = []
-    if tick % 35 == 0 and rt_engine.can_cast(state, "basic"):
-        actions.append({"kind": "cast", "slot": "basic"})
-    if tick in (300, 600) and rt_engine.can_rt_swap(state, 1 if tick == 300 else 0):
-        actions.append({"kind": "swap", "hero": 1 if tick == 300 else 0})
     return actions
 
 
 def doom_runner(tick: int, state: Any) -> list[dict[str, Any]]:
     """Fight Doom: phases, the collapse countdown and phase-complete interrupts."""
     if state.pending_phase_transition:
-        return [{"kind": "phase_complete"}]
+        return _phase_interrupt(state)
     actions: list[dict[str, Any]] = []
-    if tick % 25 == 0 and rt_engine.can_cast(state, "basic"):
+    dodge = _avoid(state)
+    if dodge is not None:
+        actions.append(dodge)
+    if tick % 300 == 150 and rt_engine.can_cast(state, "ult"):
+        actions.append({"kind": "cast", "slot": "ult"})
+    elif tick % 25 == 0 and rt_engine.can_cast(state, "basic"):
         actions.append({"kind": "cast", "slot": "basic", "part": "leg"})
-    if tick % 200 == 10 and rt_engine.can_guard(state):
-        actions.append({"kind": "guard"})
     return actions
 
 
 def build() -> dict[str, object]:
-    iron = [{"hero_id": "iron_man_mk85", "tier": 3}]
-    full = [
-        {"hero_id": "iron_man_mk85", "tier": 3},
-        {"hero_id": "captain_america", "tier": 3},
-        {"hero_id": "thor_stormbreaker", "tier": 3},
-        {"hero_id": "doctor_strange", "tier": 3},
-    ]
+    iron = {"hero_id": "iron_man_mk85", "tier": 3, "side": "left"}
+    cap = {"hero_id": "captain_america", "tier": 2, "side": "right"}
+    thor = {
+        "hero_id": "thor_stormbreaker",
+        "tier": 3,
+        "side": "left",
+        "upgrades": ["arc_focus", "reinforced_frame"],
+    }
+    strange = {
+        "hero_id": "doctor_strange",
+        "tier": 1,
+        "side": "right",
+        "tools": ["nano_repair_kit", "emp_charge", "aegis_plating"],
+    }
 
     vectors = [
         scripted(
             "rt_iron_standing_cast",
             villain_id="ultron_prime",
-            heroes=iron,
+            hero=iron,
             difficulty_id="STANDARD",
             seed=7,
-            ticks=900,
+            ticks=2400,
             policy=standing_caster,
-            checkpoints=[0, 1, 60, 300, 600, 900],
+            checkpoints=[0, 1, 60, 300, 600, 900, 1800, 2400],
         ),
         scripted(
-            "rt_iron_mobile",
+            "rt_cap_passive_loss",
+            villain_id="ultron_prime",
+            hero={"hero_id": "captain_america", "tier": 0, "side": "left"},
+            difficulty_id="STANDARD",
+            seed=4242,
+            ticks=2400,
+            policy=passive,
+            checkpoints=[0, 1, 96, 97, 300, 600, 1200, 2400],
+        ),
+        scripted(
+            "rt_cap_posture_reader",
             villain_id="baron_mordo",
-            heroes=iron,
+            hero=cap,
             difficulty_id="HEROIC",
             seed=12345,
-            ticks=900,
-            policy=mobile_caster,
-            checkpoints=[0, 1, 120, 450, 900],
+            ticks=2000,
+            policy=posture_reader,
+            checkpoints=[0, 1, 120, 450, 900, 1400],
         ),
         scripted(
-            "rt_full_party_defence",
+            "rt_thor_left_entry",
             villain_id="baron_maestro",
-            heroes=full,
+            hero=thor,
             difficulty_id="STANDARD",
             seed=99,
             ticks=900,
-            policy=defender,
-            checkpoints=[0, 1, 200, 500, 900],
+            policy=left_side_duelist,
+            checkpoints=[0, 1, 45, 46, 200, 500, 900],
         ),
         scripted(
-            "rt_full_party_swaps",
+            "rt_strange_right_entry_tools",
             villain_id="proxima_midnight",
-            heroes=full,
+            hero=strange,
             difficulty_id="INCURSION",
             seed=2024,
-            ticks=900,
-            policy=swapper,
-            checkpoints=[0, 1, 300, 301, 600, 601, 900],
+            ticks=2000,
+            policy=tool_user,
+            checkpoints=[0, 1, 120, 121, 180, 181, 240, 241, 900, 1400],
         ),
         scripted(
             "rt_doom_phases",
             villain_id="god_emperor_doom",
-            heroes=full,
+            hero=iron,
             difficulty_id="STANDARD",
             seed=31337,
-            ticks=2400,
+            ticks=4000,
             policy=doom_runner,
-            checkpoints=[0, 1, 600, 1200, 1800, 2400],
+            checkpoints=[0, 1, 600, 1200, 1800, 2400, 3000],
         ),
     ]
 
@@ -296,7 +369,7 @@ def build() -> dict[str, object]:
         "contract_version": RULES["contract_version"],
         "note": (
             "Golden vectors pinning the TypeScript and Python real-time engines. Each "
-            "vector is a scripted fight; the state and event digests must match exactly "
+            "vector is a scripted duel; the state and event digests must match exactly "
             "at every checkpoint tick."
         ),
         "vectors": vectors,

@@ -10,6 +10,12 @@
   width: 100%;
 }
 
+.danger .stage {
+  box-shadow:
+    var(--ink-shadow),
+    inset 0 0 0 4px var(--ultron-crimson);
+}
+
 /* --- HUD ------------------------------------------------------------------- */
 
 .hud {
@@ -82,8 +88,8 @@
 .banner {
   position: absolute;
   top: var(--space-3);
-  left: 50%;
-  transform: translateX(-50%) rotate(-2deg);
+  left: var(--space-3);
+  transform: rotate(-2deg);
   padding: var(--space-1) var(--space-4);
   background: var(--iron-red);
   color: var(--cream);
@@ -95,6 +101,93 @@
   box-shadow: var(--ink-shadow-sm);
   white-space: nowrap;
   pointer-events: none;
+}
+
+.combo {
+  position: absolute;
+  top: 34%;
+  right: var(--space-4);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--iron-gold);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-wide);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  transform: rotate(4deg);
+  animation: combo-pop 180ms var(--ease-snap);
+  pointer-events: none;
+}
+
+.countdown,
+.paused {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-2);
+  background: rgb(5 6 11 / 72%);
+  color: var(--cream);
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wide);
+  border: 0;
+}
+
+.countdown span,
+.paused span {
+  font-size: var(--text-md);
+}
+
+.countdown strong {
+  font-size: clamp(6rem, 20vw, 11rem);
+  line-height: 0.8;
+  color: var(--iron-gold);
+  text-shadow: var(--ink-shadow);
+  animation: countdown-pop 650ms var(--ease-snap) infinite;
+}
+
+.paused strong {
+  font-size: var(--text-3xl);
+  color: var(--arc-cyan);
+  text-shadow: var(--ink-shadow-sm);
+}
+
+.cueTime {
+  margin-left: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The posture cue: what the telegraph demands, in the words and key the player acts on. */
+.cue {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%) rotate(2deg);
+  padding: var(--space-1) var(--space-5);
+  background: var(--arc-cyan);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.statLine {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.aimLine {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
 }
 
 /* --- Controls -------------------------------------------------------------- */
@@ -168,6 +261,87 @@
   opacity: 0.5;
 }
 
+/* A waiting slot still accepts a press: the presenter buffers it until the lock opens. */
+.skillWaiting {
+  background: #252b48;
+  opacity: 0.78;
+}
+
+.skillSelected {
+  background: var(--iron-gold);
+  color: var(--ink);
+  transform: translate(-2px, -4px);
+}
+
+.skillSelected .skillMeta,
+.skillSelected .skillName {
+  color: var(--ink);
+}
+
+.chargePips {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.chargePip {
+  width: 0.7rem;
+  height: 0.7rem;
+  background: transparent;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.chargePipFull {
+  background: currentColor;
+}
+
+.reload {
+  display: block;
+  grid-column: 2;
+  height: 0.35rem;
+  overflow: hidden;
+  background: rgb(5 6 11 / 45%);
+  border: 1px solid currentColor;
+}
+
+.reloadFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: currentColor;
+  transform: scaleX(var(--reload));
+  transform-origin: left;
+}
+
+.skillWaiting .skillKey {
+  background: var(--ultron-steel);
+}
+
+.attack {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  flex: 1 1 13rem;
+  padding: var(--space-2) var(--space-4);
+  text-align: left;
+  background: var(--iron-red);
+  color: var(--cream);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  clip-path: var(--clip-panel-skew);
+}
+
+.attack:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.attack .skillMeta {
+  color: var(--cream);
+}
+
 .skillKey {
   grid-row: 1 / span 2;
   display: grid;
@@ -193,23 +367,88 @@
   color: var(--color-text-muted);
 }
 
-/* Guard: the defence control sits with the skills but reads as a shield, not a cast. */
-.guard {
-  padding: var(--space-2) var(--space-5);
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
+/* Posture and tool controls share the skill layout but read as defence, not a cast. */
+.posture,
+.tool {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  flex: 1 1 12rem;
+  padding: var(--space-2) var(--space-4);
+  text-align: left;
+  background: var(--panel-bg-raised);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  clip-path: var(--clip-panel-skew);
+  transition:
+    transform var(--dur-fast) var(--ease-snap),
+    background-color var(--dur-fast) ease-out;
+}
+
+.posture {
   background: var(--arc-cyan);
   color: var(--ink);
+}
+
+.posture .skillMeta {
+  color: var(--ink);
+}
+
+.posture[aria-pressed='true'] {
+  background: var(--iron-gold);
+}
+
+.posture:hover:not(:disabled),
+.tool:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+}
+
+.posture:disabled,
+.tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.utility {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel-bg-raised);
+  color: var(--cream);
   border: var(--ink-border);
   box-shadow: var(--ink-shadow-sm);
   clip-path: var(--clip-panel-skew);
 }
 
-.guard:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
+.utility[aria-pressed='true'] {
+  background: var(--iron-gold);
+  color: var(--ink);
+}
+
+@keyframes combo-pop {
+  from {
+    transform: rotate(4deg) scale(1.5);
+  }
+
+  to {
+    transform: rotate(4deg) scale(1);
+  }
+}
+
+@keyframes countdown-pop {
+  from {
+    transform: scale(1.35);
+    opacity: 0.3;
+  }
+
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 @media (max-width: 900px) {

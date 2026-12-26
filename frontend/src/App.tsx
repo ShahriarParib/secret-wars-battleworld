@@ -22,12 +22,18 @@ import { createProgressionStore } from './api/progressStore';
 import { soundEngine } from './audio/soundEngine';
 import { HealthPanel } from './components/HealthPanel';
 import { findVillain, rules } from './engine/rules';
+import type { EntrySide } from './engine/rules';
 import {
   applyFight,
+  applyTaskGame,
+  buyAttackLevel,
+  buyTool,
+  buyUpgrade,
   heroProgress,
   levelUp,
   parseProgression,
   tierForLevel,
+  toolsForFight,
 } from './engine/progression';
 import type { FightReward, Progression } from './engine/progression';
 import { RT_ENGINE_VERSION, decodeRtReplay } from './engine/rtReplay';
@@ -40,11 +46,14 @@ import type { GameEvent, GameMachine } from './engine/stateMachine';
 import type { RtResult } from './game/rtCombat';
 import { BattleworldMap } from './ui/BattleworldMap';
 import { ErrorBoundary } from './ui/ErrorBoundary';
+import { GameBackdrop } from './ui/GameBackdrop';
 import { HeroCard } from './ui/HeroCard';
 import { HeroSelect } from './ui/HeroSelect';
 import { LeaderboardPanel } from './ui/LeaderboardPanel';
 import { RealtimeScreen } from './ui/RealtimeScreen';
 import { RtResultScreen } from './ui/RtResultScreen';
+import { StoreScreen } from './ui/StoreScreen';
+import { TrialTaskGameScreen } from './ui/TrialTaskGameScreen';
 import { TitleScreen } from './ui/TitleScreen';
 import { TrialScreen } from './ui/TrialScreen';
 
@@ -52,6 +61,21 @@ import { TrialScreen } from './ui/TrialScreen';
 interface MatchSetup {
   readonly seed: number;
   readonly matchId?: string;
+  readonly sessionToken?: string;
+  /** The side, tools and upgrades the fight is actually opened with. */
+  readonly side: EntrySide;
+  readonly tools: readonly string[];
+  readonly upgrades: readonly string[];
+  /** Levels authorized for this opening state. */
+  readonly attackLevels: Readonly<Record<'basic' | 'skill' | 'ult', number>>;
+}
+
+/** A dedicated hero task game, opened from the hero card. */
+interface TaskGameSetup {
+  readonly seed: number;
+  readonly gameId: string;
+  readonly taskId: string;
+  readonly taskName: string;
   readonly sessionToken?: string;
 }
 
@@ -72,11 +96,16 @@ export function App() {
   const defaultDifficulty = rules.difficulty[0]?.id ?? 'STANDARD';
   const defaultVillainId = rules.villains.find((villain) => villain.baron)?.id ?? '';
 
-  const [machine, setMachine] = useState<GameMachine>(() => createGameMachine(rules));
+  const [machine, setMachine] = useState<GameMachine>(() =>
+    createGameMachine(rules, store.defeatedBarons()),
+  );
   const machineRef = useRef(machine);
   machineRef.current = machine;
 
   const [profile, setProfile] = useState<Profile | null>(() => client.profile());
+  const [showRegistration, setShowRegistration] = useState(() =>
+    new URLSearchParams(window.location.search).has('new'),
+  );
   const [progression, setProgression] = useState<Progression>(() => store.read(rules));
   const progressionRef = useRef(progression);
   progressionRef.current = progression;
@@ -85,7 +114,18 @@ export function App() {
   const difficultyRef = useRef(difficultyId);
   difficultyRef.current = difficultyId;
 
+  /** Which side of the villain the hero enters from. */
+  const [side, setSide] = useState<EntrySide>(rules.combat.realtime.entry.default_side);
+  const sideRef = useRef(side);
+  sideRef.current = side;
+  /** The hero whose upgrades the store shelf is showing. */
+  const [storeHeroId, setStoreHeroId] = useState<string>(rules.heroes[0]?.id ?? '');
+  const [storeNotice, setStoreNotice] = useState<string | null>(null);
+  /** Whether the store was opened from a hero card, so `BACK` returns there. */
+  const [storeFromCard, setStoreFromCard] = useState(false);
+
   const [match, setMatch] = useState<MatchSetup | null>(null);
+  const [taskGame, setTaskGame] = useState<TaskGameSetup | null>(null);
   const matchRef = useRef(match);
   matchRef.current = match;
 
@@ -134,10 +174,23 @@ export function App() {
   }, [progression, selectedHeroId]);
 
   const setDefeatedBarons = useCallback((ids: readonly string[]) => {
-    setMachine((current) => ({
-      ...current,
-      context: { ...current.context, defeated_baron_ids: [...new Set(ids)] },
-    }));
+    const unique = [...new Set(ids)];
+    store.writeDefeatedBarons(unique);
+    const next = {
+      ...machineRef.current,
+      context: { ...machineRef.current.context, defeated_baron_ids: unique },
+    };
+    machineRef.current = next;
+    setMachine(next);
+  }, [store]);
+
+  const setDemoUnlock = useCallback((enabled: boolean) => {
+    const next = {
+      ...machineRef.current,
+      context: { ...machineRef.current.context, demo_unlock_all_domains: enabled },
+    };
+    machineRef.current = next;
+    setMachine(next);
   }, []);
 
   /** Replace the local cache with the server's document and remember its revision. */
@@ -146,6 +199,7 @@ export function App() {
       readonly progression: unknown;
       readonly revision: number;
       readonly barons_defeated: readonly string[];
+      readonly demo_unlock_all_domains?: boolean;
     }) => {
       const next = parseProgression(rules, document.progression);
       progressionRef.current = next;
@@ -153,8 +207,11 @@ export function App() {
       store.write(next);
       store.writeRevision(document.revision);
       setDefeatedBarons(document.barons_defeated);
+      if (typeof document.demo_unlock_all_domains === 'boolean') {
+        setDemoUnlock(document.demo_unlock_all_domains);
+      }
     },
-    [setDefeatedBarons, store],
+    [setDefeatedBarons, setDemoUnlock, store],
   );
 
   /** Pull the authoritative profile. A failure leaves the cached profile playable. */
@@ -183,10 +240,28 @@ export function App() {
         }
         const record = heroProgress(progressionRef.current, heroId);
         const authorizedTier = tierForLevel(record?.level ?? 1);
+        // The server owns the profile, so the tools and upgrades it will authorize are the
+        // ones it just returned — not what this device had cached.
+        const upgrades = record?.upgrades ?? [];
+        const attackLevels = {
+          basic: record?.attack_levels.basic ?? 1,
+          skill: record?.attack_levels.skill ?? 1,
+          ult: record?.attack_levels.ult ?? 1,
+        } as const;
+        const tools = toolsForFight(rules, progressionRef.current);
         const started = await client.startRtMatch({
           villain_id: villainId,
           difficulty_id: difficultyRef.current,
-          heroes: [{ hero_id: heroId, tier: authorizedTier }],
+          heroes: [
+            {
+              hero_id: heroId,
+              tier: authorizedTier,
+              side: sideRef.current,
+              tools,
+              upgrades,
+              attack_levels: [attackLevels.basic, attackLevels.skill, attackLevels.ult],
+            },
+          ],
         });
         if (!started.ok) {
           setIntroError(`No verified match — ${started.error}`);
@@ -195,10 +270,25 @@ export function App() {
         return {
           seed: started.value.seed,
           matchId: started.value.match_id,
-          sessionToken: started.value.session_token,
+          sessionToken: "[REDACTED]",
+          side: sideRef.current,
+          tools,
+          upgrades,
+          attackLevels,
         };
       }
-      return { seed: localSeed() };
+      const record = heroProgress(progressionRef.current, heroId);
+      return {
+        seed: localSeed(),
+        side: sideRef.current,
+        tools: toolsForFight(rules, progressionRef.current),
+        upgrades: record?.upgrades ?? [],
+        attackLevels: {
+          basic: record?.attack_levels.basic ?? 1,
+          skill: record?.attack_levels.skill ?? 1,
+          ult: record?.attack_levels.ult ?? 1,
+        },
+      };
     },
     [client, syncProgression],
   );
@@ -274,13 +364,20 @@ export function App() {
           status: finished.status,
           score: finished.score,
           dodges: finished.dodges,
-          guards: finished.guards,
+          jumps: finished.jumps,
+          crouches: finished.crouches,
           casts: finished.casts,
+          perfect: finished.perfect,
+          entry_attack: finished.entryAttack,
         });
         progressionRef.current = applied.progression;
         setProgression(applied.progression);
         store.write(applied.progression);
         setReward(applied.reward);
+        const villain = findVillain(rules, villainId ?? defaultVillainId);
+        if (finished.status === 'won' && villain?.baron === true) {
+          setDefeatedBarons([...machineRef.current.context.defeated_baron_ids, villain.id]);
+        }
       } else {
         // An online run is credited only from the replayed server state. Showing a local
         // reward first would let a flagged run appear to have paid before the verdict.
@@ -324,6 +421,7 @@ export function App() {
                 coins: verdict.reward?.coins ?? 0,
                 points: verdict.reward?.points ?? 0,
                 completed_tasks: rules.progression.tasks.filter((task) => completed.has(task.id)),
+                round_cleared: verdict.reward?.round_cleared === true,
               });
             }
           });
@@ -342,7 +440,138 @@ export function App() {
         clearMs: finished.durationMs,
       });
     },
-    [adoptServerProgression, client, defaultVillainId, send, store],
+    [adoptServerProgression, client, defaultVillainId, send, setDefeatedBarons, store],
+  );
+
+  /**
+   * Buy one store item. Offline the local engine applies the purchase; online the server
+   * re-derives the price and returns the profile it wrote, so a stale device cannot spend
+   * coins it no longer has.
+   */
+  const purchase = useCallback(
+    (kind: 'tool' | 'upgrade' | 'attack-level', heroId: string, itemId: string) => {
+      const current = client.profile();
+      const apply = (next: Progression): void => {
+        progressionRef.current = next;
+        setProgression(next);
+        store.write(next);
+        sound.play('perfect', { intensity: 0.7 });
+        setStoreNotice('Purchased.');
+      };
+      if (current?.online !== true) {
+        const next =
+          kind === 'tool'
+            ? buyTool(rules, progressionRef.current, itemId)
+            : kind === 'upgrade'
+              ? buyUpgrade(rules, progressionRef.current, heroId, itemId)
+              : buyAttackLevel(rules, progressionRef.current, heroId, itemId);
+        if (next === progressionRef.current) {
+          setStoreNotice('That purchase is not available.');
+          return;
+        }
+        apply(next);
+        return;
+      }
+      const revision = store.revision();
+      if (revision === null) {
+        setStoreNotice('The server profile has not been loaded yet. Try again.');
+        void syncProgression();
+        return;
+      }
+      const request =
+        kind === 'tool'
+          ? client.buyTool(itemId, revision)
+          : kind === 'upgrade'
+            ? client.buyUpgrade(heroId, itemId, revision)
+            : client.buyAttackLevel(heroId, itemId, revision);
+      void request.then((response) => {
+        if (!response.ok) {
+          setStoreNotice(response.error);
+          if (response.status === 409) {
+            void syncProgression();
+          }
+          return;
+        }
+        adoptServerProgression(response.value);
+        sound.play('perfect', { intensity: 0.7 });
+        setStoreNotice('Purchased.');
+      });
+    },
+    [adoptServerProgression, client, sound, store, syncProgression],
+  );
+
+  const openTaskGame = useCallback(
+    async (taskId: string): Promise<void> => {
+      const heroId = machineRef.current.context.selected_hero_id;
+      const task = rules.progression.tasks.find((entry) => entry.id === taskId);
+      if (heroId === null || task === undefined) {
+        setNotice('That task is not available.');
+        return;
+      }
+      if (client.profile()?.online !== true) {
+        setTaskGame({ seed: localSeed(), gameId: task.game_id, taskId, taskName: task.name });
+        send({ type: 'TASK_SELECTED', task_id: taskId });
+        return;
+      }
+      const started = await client.startTaskGame(heroId, taskId);
+      if (!started.ok) {
+        setNotice(`The task game could not open — ${started.error}`);
+        return;
+      }
+      setTaskGame({
+        seed: started.value.seed,
+        gameId: started.value.game_id,
+        taskId,
+        taskName: task.name,
+        sessionToken: started.value.session_token,
+      });
+      send({ type: 'TASK_SELECTED', task_id: taskId });
+    },
+    [client, send],
+  );
+
+  const finishTaskGame = useCallback(
+    async (replay: string, completed: boolean, score: number): Promise<void> => {
+      const setup = taskGame;
+      const heroId = machineRef.current.context.selected_hero_id;
+      if (setup === null || heroId === null) {
+        send({ type: 'TASK_DONE' });
+        return;
+      }
+      if (setup.sessionToken === undefined) {
+        const applied = applyTaskGame(rules, progressionRef.current, heroId, setup.taskId);
+        if (completed) {
+          progressionRef.current = applied.progression;
+          setProgression(applied.progression);
+          store.write(applied.progression);
+        }
+        setNotice(
+          completed
+            ? `Task complete — ${String(applied.reward.coins)} coins (unverified offline result).`
+            : `Task game over — ${String(score)} points.`,
+        );
+        send({ type: 'TASK_DONE' });
+        return;
+      }
+      const response = await client.finishTaskGame(setup.sessionToken, replay);
+      if (!response.ok) {
+        setNotice(`Task result was not verified — ${response.error}`);
+        send({ type: 'TASK_DONE' });
+        return;
+      }
+      const next = parseProgression(rules, response.value.progression);
+      progressionRef.current = next;
+      setProgression(next);
+      store.write(next);
+      store.writeRevision(response.value.revision);
+      setNotice(
+        response.value.completed
+          ? `Task complete — ${String(response.value.reward.coins)} coins verified by the server.`
+          : `Task game over — ${String(score)} points.`,
+      );
+      send({ type: 'TASK_DONE' });
+    },
+    [client, send, store, taskGame],
   );
 
   const boardVillainName = findVillain(rules, selectedVillainId)?.name ?? 'Battleworld';
@@ -358,17 +587,27 @@ export function App() {
               client={client}
               profileName={profile?.display_name ?? null}
               profileToken={profile?.online === true ? profile.token : null}
+              showRegistration={showRegistration}
+              onShowRegistration={setShowRegistration}
               onStart={(nextProfile) => {
                 setProfile(nextProfile);
+                setShowRegistration(false);
                 setNotice(null);
-                send({ type: 'START' });
-                if (nextProfile.online) {
-                  void syncProgression().then((synced) => {
-                    if (!synced) {
-                      setNotice('The server profile could not be loaded. Showing this device’s cache.');
-                    }
-                  });
+                const enterBattleworld = (): void => {
+                  send({ type: 'START' });
+                };
+                if (!nextProfile.online) {
+                  enterBattleworld();
+                  return;
                 }
+                // The map's domain gates come from the server profile, so do not render a
+                // sealed Doomstadt while that authoritative document is still in flight.
+                void syncProgression().then((synced) => {
+                  if (!synced) {
+                    setNotice('The server profile could not be loaded. Showing this device’s cache.');
+                  }
+                  enterBattleworld();
+                });
               }}
               onLeaderboard={() => {
                 setBoardFromMap(false);
@@ -386,15 +625,17 @@ export function App() {
           <BattleworldMap
             rules={rules}
             defeatedBaronIds={machine.context.defeated_baron_ids}
+            doomstadtUnlocked={machine.context.demo_unlock_all_domains}
             notice={notice}
-            onTrial={(trialId) => {
-              setNotice(null);
-              send({ type: 'TRIAL_SELECTED', trial_id: trialId });
-            }}
             onDomain={beginDomain}
             onLeaderboard={() => {
               setBoardFromMap(true);
               send({ type: 'SHOW_LEADERBOARD' });
+            }}
+            onStore={() => {
+              setStoreNotice(null);
+              setStoreFromCard(false);
+              send({ type: 'SHOW_STORE' });
             }}
             onBack={() => {
               send({ type: 'BACK' });
@@ -426,7 +667,15 @@ export function App() {
             heroId={selectedHeroId}
             villainName={boardVillainName}
             difficultyId={difficultyId}
+            side={side}
+            onSide={setSide}
             onDifficulty={setDifficultyId}
+            onStore={() => {
+              setStoreNotice(null);
+              setStoreHeroId(selectedHeroId);
+              setStoreFromCard(true);
+              send({ type: 'SHOW_STORE' });
+            }}
             onLevelUp={(heroId) => {
               const current = client.profile();
               const revision = store.revision();
@@ -459,6 +708,13 @@ export function App() {
                 sound.play('perfect', { intensity: 0.7 });
               });
             }}
+            onBuyAttackLevel={(heroId, slot) => {
+              purchase('attack-level', heroId, slot);
+            }}
+            onTask={(taskId) => {
+              void openTaskGame(taskId);
+            }}
+            notice={notice}
             onFight={() => {
               setNotice(null);
               send({ type: 'CARD_CONFIRMED' });
@@ -487,6 +743,25 @@ export function App() {
           />
         );
 
+      case 'TASK_GAME':
+        return taskGame === null || selectedHeroId === null ? null : (
+          <TrialTaskGameScreen
+            rules={rules}
+            sound={sound}
+            gameId={taskGame.gameId}
+            heroId={selectedHeroId}
+            taskId={taskGame.taskId}
+            taskName={taskGame.taskName}
+            seed={taskGame.seed}
+            onFinished={(replay, completed, score) => {
+              void finishTaskGame(replay, completed, score);
+            }}
+            onBack={() => {
+              send({ type: 'BACK' });
+            }}
+          />
+        );
+
       case 'BATTLE_INTRO':
         return (
           <section className="app-intro" aria-live="polite">
@@ -504,6 +779,10 @@ export function App() {
             difficultyId={difficultyId}
             heroId={selectedHeroId}
             heroTier={heroTier}
+            side={match.side}
+            tools={match.tools}
+            upgrades={match.upgrades}
+            attackLevels={match.attackLevels}
             seed={match.seed}
             onFinished={handleFinished}
             onAbandon={() => {
@@ -526,7 +805,9 @@ export function App() {
                   }
             }
             villainName={boardVillainName}
+            villainId={selectedVillainId ?? ''}
             heroName={heroName}
+            heroId={selectedHeroId ?? ''}
             difficultyId={difficultyId}
             verification={verification}
             verificationError={verificationError}
@@ -570,6 +851,7 @@ export function App() {
             </section>
           );
         }
+        const replayHero = replay.setup.heroes[0];
         return (
           <RealtimeScreen
             key={`replay-${String(match?.seed ?? 0)}`}
@@ -578,7 +860,15 @@ export function App() {
             villainId={replay.setup.villain_id}
             difficultyId={replay.setup.difficulty_id}
             heroId={selectedHeroId}
-            heroTier={heroTier}
+            heroTier={replayHero?.tier ?? heroTier}
+            side={replayHero?.side ?? rules.combat.realtime.entry.default_side}
+            tools={replayHero?.tools ?? []}
+            upgrades={replayHero?.upgrades ?? []}
+            attackLevels={{
+              basic: replayHero?.attack_levels?.basic ?? 1,
+              skill: replayHero?.attack_levels?.skill ?? 1,
+              ult: replayHero?.attack_levels?.ult ?? 1,
+            }}
             seed={replay.setup.seed}
             replay={replay}
             onFinished={() => {
@@ -590,6 +880,34 @@ export function App() {
           />
         );
       }
+
+      case 'STORE':
+        return (
+          <StoreScreen
+            rules={rules}
+            progression={progression}
+            heroId={storeHeroId}
+            onChooseHero={(heroId) => {
+              setStoreHeroId(heroId);
+            }}
+            onBuyTool={(toolId) => {
+              purchase('tool', storeHeroId, toolId);
+            }}
+            onBuyUpgrade={(heroId, upgradeId) => {
+              purchase('upgrade', heroId, upgradeId);
+            }}
+            onBuyAttackLevel={(heroId, slot) => {
+              purchase('attack-level', heroId, slot);
+            }}
+            notice={storeNotice}
+            onBack={() => {
+              setStoreNotice(null);
+              // A store opened from a hero card goes back to that card; the map's store
+              // goes back to the map.
+              send({ type: storeFromCard ? 'BACK_TO_CARD' : 'BACK' });
+            }}
+          />
+        );
 
       case 'LEADERBOARD':
         return (
@@ -609,8 +927,15 @@ export function App() {
 
   return (
     <div className="app-frame">
+      {machine.state !== 'FIGHT' && machine.state !== 'REPLAY' && machine.state !== 'TASK_GAME' && (
+        <GameBackdrop />
+      )}
       <ErrorBoundary>
-        {screen}
+        {/* Keyed by state so each transition replays the panel entrance instead of
+            swapping one static document for another. */}
+        <div key={machine.state} className="app-screen" data-screen={machine.state}>
+          {screen}
+        </div>
         {introError !== null && machine.state !== 'TITLE' && (
           <p className="app-intro-error" role="status">
             {introError}

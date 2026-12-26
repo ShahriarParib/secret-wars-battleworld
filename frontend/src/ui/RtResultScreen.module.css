@@ -10,8 +10,37 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-3);
-  max-width: 42rem;
+  max-width: 58rem;
   width: 100%;
+}
+
+.duel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.fighter {
+  width: 100%;
+  background: linear-gradient(180deg, #1b2350, #0a0d1d);
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+}
+
+.versus {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  color: var(--cream);
+  text-shadow:
+    3px 3px 0 var(--iron-red),
+    6px 6px 0 var(--ink);
+  transform: rotate(-6deg);
+  animation: versus-pulse 900ms var(--ease-snap) infinite alternate;
 }
 
 .title {
@@ -109,5 +138,19 @@
 @media (max-width: 640px) {
   .stats {
     grid-template-columns: repeat(2, minmax(0, auto));
+  }
+
+  .duel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .versus {
+    display: none;
+  }
+}
+
+@keyframes versus-pulse {
+  to {
+    transform: rotate(-6deg) scale(1.16);
   }
 }

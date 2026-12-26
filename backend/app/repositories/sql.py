@@ -96,11 +96,19 @@ class SqlMatchRepository:
         seed: int,
         started_at: datetime,
         hero_tiers: list[int] | None = None,
+        hero_setup: list[dict[str, Any]] | None = None,
     ) -> Match:
         stored_heroes: dict[str, Any] = {"ids": hero_ids}
         if hero_tiers is not None:
             # Real-time verification binds the exact tier the server authorized at start.
             stored_heroes["tiers"] = hero_tiers
+        if hero_setup is not None:
+            # The entry side, tools and upgrades are part of the fight the server
+            # authorized, so verification can re-check the whole setup at finish.
+            stored_heroes["sides"] = [str(entry["side"]) for entry in hero_setup]
+            stored_heroes["tools"] = [list(entry["tools"]) for entry in hero_setup]
+            stored_heroes["upgrades"] = [list(entry["upgrades"]) for entry in hero_setup]
+            stored_heroes["attack_levels"] = [list(entry["attack_levels"]) for entry in hero_setup]
         match = Match(
             player_id=player_id,
             villain_id=villain_id,
