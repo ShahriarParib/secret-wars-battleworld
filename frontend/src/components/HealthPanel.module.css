@@ -1,20 +1,22 @@
 .panel {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-5);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+  padding: var(--space-1) var(--space-2);
+  border: var(--cream-border);
+  background: rgb(5 6 11 / 78%);
+  box-shadow: var(--ink-shadow-sm);
+  clip-path: var(--clip-tag);
 }
 
 .heading {
   margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
-  color: var(--color-text-muted);
+  color: var(--arc-cyan);
 }
 
 .muted {
@@ -24,8 +26,9 @@
 
 .ok {
   margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  text-transform: uppercase;
   color: var(--color-ok);
 }
 

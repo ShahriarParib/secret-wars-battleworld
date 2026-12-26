@@ -1,9 +1,8 @@
 """Alembic round-trips: head -> base -> head, and a per-revision round-trip.
 
-The revision chain has two steps, so ``downgrade -1`` from head only undoes
-``0002_match_verification``. A full round-trip therefore goes to ``base``; the
-per-revision test below covers the step itself by asserting the columns it owns appear
-and disappear.
+The revision chain has three steps, so a full round-trip goes to ``base``; the
+per-revision test below covers one step by asserting the columns it owns appear and
+disappear.
 """
 
 from __future__ import annotations
@@ -33,6 +32,10 @@ MATCH_VERIFICATION_COLUMNS = {
     "verification_status",
     "flag_reasons",
 }
+
+
+#: Columns owned by 0003_player_profile.
+PROFILE_COLUMNS = {"profile", "profile_revision"}
 
 
 @pytest.fixture
@@ -84,21 +87,39 @@ async def test_downgrade_to_base_is_clean(migrated_url: str) -> None:
 
 
 async def test_match_verification_revision_round_trips(migrated_url: str) -> None:
-    """The 0002 columns appear at head and disappear one step back."""
+    """The 0002 columns appear at head and disappear when 0002 is undone."""
     run_migrations(migrated_url, "head")
     assert await _columns(migrated_url, "matches") >= MATCH_VERIFICATION_COLUMNS
     assert "payload_gzip" in await _columns(migrated_url, "match_replays")
 
-    run_migrations(migrated_url, "-1", direction="down")
+    # Going back to 0001 undoes 0003 and then 0002, which is the only way to reach a
+    # schema without 0002's columns now that head is 0003.
+    run_migrations(migrated_url, "0001_initial", direction="down")
     after_downgrade = await _columns(migrated_url, "matches")
     assert MATCH_VERIFICATION_COLUMNS.isdisjoint(after_downgrade)
     assert "payload_gzip" not in await _columns(migrated_url, "match_replays")
 
-    # The tables themselves survive a single step: only 0002 was undone.
+    # The tables themselves survive: only the columns the two later revisions added went.
     assert (await _tables(migrated_url)) >= EXPECTED_TABLES
 
     run_migrations(migrated_url, "head")
     assert await _columns(migrated_url, "matches") >= MATCH_VERIFICATION_COLUMNS
+
+
+async def test_player_profile_revision_round_trips(migrated_url: str) -> None:
+    """The 0003 columns appear at head and disappear one step back."""
+    run_migrations(migrated_url, "head")
+    assert await _columns(migrated_url, "player_progression") >= PROFILE_COLUMNS
+
+    run_migrations(migrated_url, "-1", direction="down")
+    after_downgrade = await _columns(migrated_url, "player_progression")
+    assert PROFILE_COLUMNS.isdisjoint(after_downgrade)
+
+    # Only 0003 was undone, so the earlier revisions' columns are still there.
+    assert (await _tables(migrated_url)) >= EXPECTED_TABLES
+
+    run_migrations(migrated_url, "head")
+    assert await _columns(migrated_url, "player_progression") >= PROFILE_COLUMNS
 
 
 async def test_leaderboard_index_exists_after_upgrade(migrated_url: str) -> None:

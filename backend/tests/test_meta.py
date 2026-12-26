@@ -10,7 +10,7 @@ async def test_rules_returns_the_contract(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["contract_version"] == "1.0.0"
+    assert body["contract_version"] == "1.4.0"
     assert [hero["id"] for hero in body["heroes"]] == [
         "iron_man_mk85",
         "captain_america",
@@ -51,4 +51,4 @@ async def test_stale_if_none_match_returns_the_body(client: AsyncClient) -> None
     response = await client.get("/api/v1/meta/rules", headers={"If-None-Match": '"deadbeef"'})
 
     assert response.status_code == 200
-    assert response.json()["contract_version"] == "1.0.0"
+    assert response.json()["contract_version"] == "1.4.0"

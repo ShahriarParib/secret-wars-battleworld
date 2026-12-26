@@ -1,0 +1,9 @@
+title = "Secret Wars Battleworld secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public browser-storage keys are not credentials"
+paths = ['''^frontend/src/api/progressStore\.ts$''']
+regexes = ['''DEFEATED_BARONS_KEY\s*=\s*['"]swb\.defeated-barons\.v1['"]''']

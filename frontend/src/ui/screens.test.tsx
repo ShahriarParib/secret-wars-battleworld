@@ -15,7 +15,7 @@ import type { CanvasStub } from '../test/canvasStub';
 import { installManualRaf } from '../test/manualRaf';
 import type { ManualRaf } from '../test/manualRaf';
 import { offlineClient, silentClient } from '../test/uiHarness';
-import type { StageResult } from '../game/stage/combatStage';
+import type { LiveResult } from '../game/liveCombat';
 import { BattleworldMap } from './BattleworldMap';
 import { DifficultySelect } from './DifficultySelect';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -75,10 +75,15 @@ describe('TitleScreen', () => {
   function renderTitle(profileName: string | null = null) {
     const onStart = vi.fn();
     const onLeaderboard = vi.fn();
+    const client = silentClient();
     render(
       <TitleScreen
         rules={rules}
+        client={client}
         profileName={profileName}
+        profileToken={profileName === null ? null : 'recovery-token'}
+        showRegistration={false}
+        onShowRegistration={vi.fn()}
         onStart={onStart}
         onLeaderboard={onLeaderboard}
       />,
@@ -103,11 +108,15 @@ describe('TitleScreen', () => {
     expect(screen.getByText('Signed in as Tony')).toBeInTheDocument();
   });
 
-  it('calls back on both buttons', () => {
+  it('registers a callsign and calls back on both buttons', async () => {
     const { onStart, onLeaderboard } = renderTitle();
+    fireEvent.change(screen.getByLabelText('Callsign'), { target: { value: 'Tony Stark' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enter Battleworld' }));
     fireEvent.click(screen.getByRole('button', { name: 'Hall of Records' }));
-    expect(onStart).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(onStart).toHaveBeenCalledTimes(1);
+    });
     expect(onLeaderboard).toHaveBeenCalledTimes(1);
   });
 
@@ -117,6 +126,17 @@ describe('TitleScreen', () => {
     raf.step(16);
     expect(canvas.contexts.length).toBeGreaterThan(0);
     expect(canvas.contexts[0]?.called('fill')).toBeGreaterThan(0);
+  });
+
+  it('keeps profile recovery out of the main start console until it is opened', () => {
+    renderTitle();
+    const recovery = screen.getByText('Recover an existing profile').closest('details');
+    expect(recovery).not.toHaveAttribute('open');
+
+    fireEvent.click(screen.getByText('Recover an existing profile'));
+    expect(recovery).toHaveAttribute('open');
+    expect(screen.getByLabelText('Recovery token')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore profile' })).toBeDisabled();
   });
 });
 
@@ -210,46 +230,47 @@ describe('DifficultySelect', () => {
 
 describe('BattleworldMap', () => {
   function renderMap(defeatedBaronIds: readonly string[] = [], notice: string | null = null) {
-    const onTrial = vi.fn();
     const onDomain = vi.fn();
     const onLeaderboard = vi.fn();
+    const onStore = vi.fn();
     const onBack = vi.fn();
     render(
       <BattleworldMap
         rules={rules}
         defeatedBaronIds={defeatedBaronIds}
         notice={notice}
-        onTrial={onTrial}
         onDomain={onDomain}
         onLeaderboard={onLeaderboard}
+        onStore={onStore}
         onBack={onBack}
       />,
     );
-    return { onTrial, onDomain, onLeaderboard, onBack };
+    return { onDomain, onLeaderboard, onStore, onBack };
   }
 
-  it('shows the trial, every Baron and the sealed dome', () => {
+  it('shows every Baron and the sealed dome without separate trial cards', () => {
     renderMap();
-    expect(screen.getByRole('button', { name: 'Start trial' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Start trial' })).not.toBeInTheDocument();
+    for (const trial of rules.trials) {
+      expect(screen.queryByText(trial.name)).not.toBeInTheDocument();
+    }
     for (const baron of rules.villains.filter((villain) => villain.baron)) {
       expect(screen.getByText(baron.name)).toBeInTheDocument();
     }
     expect(screen.getByText('Dome sealed')).toBeInTheDocument();
   });
 
-  it('opens only the Ultron-Prime domain in this slice', () => {
+  it('opens every Baron domain and names the one that was chosen', () => {
     const { onDomain } = renderMap();
+    const barons = rules.villains.filter((villain) => villain.baron);
     const assault = screen.getAllByRole('button', { name: 'Assault' });
-    expect(assault).toHaveLength(1);
-    fireEvent.click(assault[0] as HTMLElement);
-    expect(onDomain).toHaveBeenCalledWith('ultron_prime');
-    expect(screen.getAllByRole('button', { name: 'Locked' })).toHaveLength(3);
-  });
+    expect(assault).toHaveLength(barons.length);
 
-  it('starts the trial', () => {
-    const { onTrial } = renderMap();
-    fireEvent.click(screen.getByRole('button', { name: 'Start trial' }));
-    expect(onTrial).toHaveBeenCalledWith(rules.trials.find((trial) => trial.arc !== undefined)?.id);
+    barons.forEach((baron, index) => {
+      fireEvent.click(assault[index] as HTMLElement);
+      expect(onDomain).toHaveBeenCalledWith(baron.id);
+    });
+    expect(onDomain).toHaveBeenCalledTimes(barons.length);
   });
 
   it('keeps the dome sealed until every Baron has fallen', () => {
@@ -259,9 +280,9 @@ describe('BattleworldMap', () => {
         rules={rules}
         defeatedBaronIds={barons.slice(0, 3)}
         notice={null}
-        onTrial={noop}
         onDomain={noop}
         onLeaderboard={noop}
+        onStore={noop}
         onBack={noop}
       />,
     );
@@ -272,9 +293,9 @@ describe('BattleworldMap', () => {
         rules={rules}
         defeatedBaronIds={barons}
         notice={null}
-        onTrial={noop}
         onDomain={noop}
         onLeaderboard={noop}
+        onStore={noop}
         onBack={noop}
       />,
     );
@@ -301,16 +322,17 @@ describe('BattleworldMap', () => {
 });
 
 describe('ResultScreen', () => {
-  const result: StageResult = {
+  const result: LiveResult = {
     status: 'won',
     score: 8000,
     rank: 'B',
     turns: 27,
     durationMs: 65_400,
     replay: 'swb-replay/1',
-    style: 6,
-    perfects: 4,
-    parries: 2,
+    dodges: 4,
+    guards: 2,
+    reflects: 1,
+    swaps: 3,
   };
 
   function renderResult(overrides: Partial<Parameters<typeof ResultScreen>[0]> = {}) {
@@ -330,7 +352,7 @@ describe('ResultScreen', () => {
     return props;
   }
 
-  it('shows a local run as recorded, with the style tally kept out of the score', () => {
+  it('shows a local run as recorded, with the defence tally kept out of the score', () => {
     renderResult();
     expect(screen.getByTestId('result-title')).toHaveTextContent('Victory');
     expect(screen.getByTestId('result-score')).toHaveTextContent('8000');

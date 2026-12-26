@@ -37,6 +37,7 @@ def damage_vector(
     def_: int,
     crit: bool,
     target_broken: bool,
+    body_part_pct: int = 100,
 ) -> dict[str, object]:
     return {
         "id": name,
@@ -49,6 +50,7 @@ def damage_vector(
             "target_broken": target_broken,
             "crit_mult_pct": CONST["crit_mult_pct"],
             "break_mult_pct": CONST["break_mult_pct"],
+            "body_part_pct": body_part_pct,
         },
         "expected": rules_math.calc_damage(
             atk=atk,
@@ -58,6 +60,7 @@ def damage_vector(
             target_broken=target_broken,
             crit_mult_pct=CONST["crit_mult_pct"],
             break_mult_pct=CONST["break_mult_pct"],
+            body_part_pct=body_part_pct,
         ),
     }
 
@@ -204,6 +207,24 @@ def build() -> dict[str, object]:
             crit=False,
             target_broken=False,
         ),
+        damage_vector(
+            "damage_aimed_head",
+            atk=150,
+            power_pct=220,
+            def_=110,
+            crit=False,
+            target_broken=False,
+            body_part_pct=150,
+        ),
+        damage_vector(
+            "damage_aimed_leg_crit_broken",
+            atk=185,
+            power_pct=380,
+            def_=150,
+            crit=True,
+            target_broken=True,
+            body_part_pct=70,
+        ),
         incoming_vector("incoming_no_shield", raw=500, def_=120, shield=0),
         incoming_vector("incoming_partial_shield", raw=500, def_=120, shield=100),
         incoming_vector("incoming_shield_absorbs_all", raw=500, def_=120, shield=1000),
@@ -242,7 +263,7 @@ def build() -> dict[str, object]:
         ),
     ]
 
-    assert len(vectors) == 20, f"expected 20 vectors, built {len(vectors)}"
+    assert len(vectors) == 22, f"expected 22 vectors, built {len(vectors)}"
 
     return {
         "contract_version": RULES["contract_version"],

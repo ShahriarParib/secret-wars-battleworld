@@ -183,36 +183,39 @@ def presentation_floor_ms(rules: dict[str, Any], actions: tuple[dict[str, Any], 
     ``timing`` block and from the replay's own action list, so a client cannot lower it
     and a balance edit cannot silently break it.
 
-    A hero turn costs its strike animation plus the gap that follows it; the ring can be
-    locked the instant it opens, so it adds nothing. A villain turn costs the full
-    telegraph and parry window, the gap before the strike, the strike itself and the gap
-    after it. The opening costs the intro plus the first gap. The last action ends the
-    fight the moment it resolves, so nothing follows it.
+    Live combat presents turns as fast as the contract's ``timing.live`` block allows: a
+    hero turn costs only the pause before the queue is consulted again, because the hero
+    may act the instant their turn arrives, and a villain turn costs only its telegraph,
+    because the strike resolves the moment the warning ends. The opening costs one
+    telegraph. The last action ends the fight the moment it resolves, so nothing follows
+    it.
+
+    Defence actions -- lane changes, guards and hot-swaps -- are free interrupts that
+    resolve without advancing the queue, so they cost nothing. Charging them would make
+    the floor a guess rather than a bound, and a guessed floor is what flags genuine runs.
     """
     timing = rules["timing"]
-    stage = timing["stage"]
-    parry = timing["parry"]
-    gap = int(stage["turn_gap_ms"])
-    hero_post = int(stage["hero_strike_ms"]) + gap
-    villain_pre = int(parry["telegraph_ms"]) + int(parry["window_ms"]) + gap
-    villain_post = int(stage["villain_strike_ms"]) + gap
+    live = timing["live"]
+    gap = int(live["hero_ready_gap_ms"])
+    telegraph = int(live["telegraph_ms"])
 
-    total = gap * 3
-    last = len(actions) - 1
+    total = telegraph
     for index, action in enumerate(actions):
         kind = action.get("kind")
         if kind == "villain":
-            total += villain_pre
-            post = villain_post
-        elif kind == "ability":
-            post = hero_post
+            # The opening already paid for the first telegraph, so only later villain
+            # turns add one. Each one is the warning before the strike resolves.
+            if index > 0:
+                total += telegraph
+            continue
+        if kind == "ability":
+            # The last action ends the fight the moment it resolves, so it pays nothing.
+            if index != len(actions) - 1:
+                total += gap
         else:
-            # Team-Ups and phase-transition completions are interrupts: they resolve
-            # without advancing the queue. A floor is a lower bound, so they cost nothing
-            # rather than a guessed transition length that could flag a genuine run.
-            post = 0
-        if index != last:
-            total += post
+            # Team-Ups, phase-transition completions and every live-combat defence action
+            # are interrupts: they resolve without advancing the queue.
+            continue
     return total
 
 

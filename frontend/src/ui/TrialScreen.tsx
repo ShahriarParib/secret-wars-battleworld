@@ -1,10 +1,13 @@
 /**
- * The Mark 85 Arc Calibration trial screen.
+ * The hero trial screen.
  *
- * The simulation lives in `game/trials/arcCalibration.ts` and is pure; this component owns
- * only the clock and the input. Each animation frame advances the trial by the real
- * elapsed milliseconds (clamped, so a background tab cannot skip the whole run), and a
- * click, tap or Space locks the active arc.
+ * The simulation lives in `game/trials/` and is pure; this component owns only the clock
+ * and the input. Each animation frame advances the trial by the real elapsed milliseconds
+ * (clamped, so a background tab cannot skip the whole run), and a click, tap or Space
+ * presses the trial's one control.
+ *
+ * Which mini-game runs is decided by the selected trial id, so the screen is the same for
+ * all four: the module behind it supplies the rules, the paint and the words.
  *
  * The seed is drawn once per run from the Web Crypto API. Trials are not submitted for
  * verification in this slice, so a client seed is honest: nothing here claims a score the
@@ -14,17 +17,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameRules } from '../engine/rules';
 import type { SoundEngine } from '../audio/soundEngine';
-import {
-  arcTrialConfig,
-  createTrial,
-  drawTrial,
-  isOverdrive,
-  pressTrial,
-  stepTrial,
-  summariseTrial,
-  timeRemainingMs,
-} from '../game/trials/arcCalibration';
-import type { TrialState } from '../game/trials/arcCalibration';
+import { trialModule } from '../game/trials';
+import type { AnyTrialModule } from '../game/trials';
+import type { TrialSummary } from '../game/trials/trialCommon';
 import { glowSprites } from '../game/vfx/vectorRigs';
 import { Meter } from './Meter';
 import { useRafCanvas } from './useRafCanvas';
@@ -33,12 +28,16 @@ import styles from './TrialScreen.module.css';
 export interface TrialScreenProps {
   readonly rules: GameRules;
   readonly sound: SoundEngine;
+  /** The contract trial to run. Defaults to the one this slice shipped with. */
+  readonly trialId?: string;
   readonly onDone: (summary: { readonly score: number; readonly rank: string }) => void;
   readonly onBack: () => void;
 }
 
 /** Longest frame the trial will simulate, in milliseconds. */
 const MAX_FRAME_MS = 50;
+
+const DEFAULT_TRIAL_ID = 'arc_calibration';
 
 function newSeed(): number {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -49,16 +48,27 @@ function newSeed(): number {
   return (Date.now() >>> 0) || 1;
 }
 
-export function TrialScreen({ rules, sound, onDone, onBack }: TrialScreenProps) {
-  const config = useMemo(() => arcTrialConfig(rules.trials), [rules]);
-  const stateRef = useRef<TrialState>(createTrial(config, newSeed()));
+function moduleFor(trialId: string): AnyTrialModule {
+  const found = trialModule(trialId);
+  if (found === undefined) {
+    throw new Error(`no trial mini-game for ${trialId}`);
+  }
+  return found;
+}
+
+export function TrialScreen({ rules, sound, trialId, onDone, onBack }: TrialScreenProps) {
+  const module = useMemo(() => moduleFor(trialId ?? DEFAULT_TRIAL_ID), [trialId]);
+  const config = useMemo(() => module.config(rules.trials, module.id), [module, rules]);
+  const trialName = rules.trials.find((trial) => trial.id === module.id)?.name ?? module.id;
+
+  const stateRef = useRef(module.create(config, newSeed()));
   const lastRef = useRef<number | null>(null);
   const finishedRef = useRef(false);
   const [, setTick] = useState(0);
-  const [summary, setSummary] = useState<ReturnType<typeof summariseTrial> | null>(null);
+  const [summary, setSummary] = useState<TrialSummary | null>(null);
 
   const { ref } = useRafCanvas((ctx) => {
-    drawTrial(ctx, stateRef.current, glowSprites());
+    module.draw(ctx, stateRef.current, glowSprites());
   });
 
   // The clock. Painting is already driven by useRafCanvas; this effect advances the
@@ -71,10 +81,10 @@ export function TrialScreen({ rules, sound, onDone, onBack }: TrialScreenProps) 
       lastRef.current = now;
       if (last !== null && !finishedRef.current) {
         const dt = Math.min(MAX_FRAME_MS, Math.max(0, now - last));
-        stateRef.current = stepTrial(stateRef.current, dt);
-        if (stateRef.current.phase === 'finished') {
+        stateRef.current = module.step(stateRef.current, dt);
+        if (module.finished(stateRef.current)) {
           finishedRef.current = true;
-          setSummary(summariseTrial(stateRef.current));
+          setSummary(module.summary(stateRef.current));
         }
         setTick((value) => (value + 1) % 100000);
       }
@@ -85,58 +95,56 @@ export function TrialScreen({ rules, sound, onDone, onBack }: TrialScreenProps) 
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [module]);
 
-  const lock = useCallback(() => {
+  const press = useCallback(() => {
     const current = stateRef.current;
-    if (current.phase !== 'running' || current.rearmMs > 0) {
+    if (!module.accepting(current)) {
       return;
     }
-    const streakBefore = current.streak;
-    const next = pressTrial(current);
+    const streakBefore = module.streak(current);
+    const next = module.press(current);
     stateRef.current = next;
-    const result = next.lastLock;
-    if (result === null) {
+    const grade = module.lastGrade(next);
+    if (grade === null) {
       return;
     }
-    if (result.grade === 'perfect') {
+    if (grade === 'perfect') {
       sound.play('perfect', { intensity: 0.9, pitch: Math.min(12, streakBefore) });
-    } else if (result.grade === 'good') {
+    } else if (grade === 'good') {
       sound.play('good', { intensity: 0.8, pitch: Math.min(8, streakBefore) });
     } else {
       sound.play('miss', { intensity: 0.8 });
     }
     setTick((value) => (value + 1) % 100000);
-  }, [sound]);
+  }, [module, sound]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.code === 'Space' || event.code === 'Enter') {
         event.preventDefault();
-        lock();
+        press();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [lock]);
+  }, [press]);
 
   const state = stateRef.current;
-  const remaining = timeRemainingMs(state);
-  const overdrive = isOverdrive(config.arc, state.streak);
+  const remaining = module.timeLeftMs(state);
+  const gauge = module.gauge(state);
+  const grade = module.lastGrade(state);
 
   return (
     <section className={styles.screen} aria-labelledby="trial-heading">
       <header className={styles.head}>
-        <p className="comic-caption">{config.name}</p>
+        <p className="comic-caption">{trialName}</p>
         <h1 id="trial-heading" className={styles.title}>
-          Calibrate the arc reactor
+          {module.heading}
         </h1>
-        <p className={styles.lede}>
-          Press <kbd className={styles.key}>Space</kbd> or click when the needle crosses the gold
-          band. Four hits in a row ignite Overdrive.
-        </p>
+        <p className={styles.lede}>{module.howToPlay}</p>
       </header>
 
       <div className={styles.hud}>
@@ -149,23 +157,20 @@ export function TrialScreen({ rules, sound, onDone, onBack }: TrialScreenProps) 
         <div className={styles.stat}>
           <span className={styles.statLabel}>Score</span>
           <span className={styles.statValue} data-testid="trial-score">
-            {state.score}
+            {module.summary(state).score}
           </span>
         </div>
         <div className={styles.stat}>
           <span className={styles.statLabel}>Streak</span>
-          <span className={`${styles.statValue} ${overdrive ? styles.overdrive : ''}`}>
-            {state.streak}
-            {overdrive ? ' ⚡' : ''}
-          </span>
+          <span className={styles.statValue}>{module.streak(state)}</span>
         </div>
         <Meter
-          label="Heat"
+          label={gauge.label}
           tone="heat"
-          value={state.heat}
-          max={config.arc.heat_max_pct}
-          text={`${String(state.heat)}%`}
-          testId="trial-heat"
+          value={gauge.value}
+          max={gauge.max}
+          text={`${String(Math.round(gauge.value))}`}
+          testId="trial-gauge"
         />
       </div>
 
@@ -175,25 +180,25 @@ export function TrialScreen({ rules, sound, onDone, onBack }: TrialScreenProps) 
           className={styles.canvas}
           aria-hidden="true"
           onPointerDown={() => {
-            lock();
+            press();
           }}
         />
         <button
           type="button"
           className={styles.lockButton}
           onClick={() => {
-            lock();
+            press();
           }}
-          disabled={state.phase !== 'running'}
+          disabled={!module.accepting(state)}
           data-testid="trial-lock"
         >
-          LOCK
+          {module.actionLabel}
         </button>
 
-        {state.lastLock !== null && (
-          <p className={`${styles.grade} ${styles[state.lastLock.grade]}`} aria-live="polite">
-            {state.lastLock.grade.toUpperCase()}
-            {state.lastLock.overdrive ? ' ×OVERDRIVE' : ''}
+        {grade !== null && (
+          <p className={`${styles.grade} ${styles[grade]}`} aria-live="polite">
+            {grade.toUpperCase()}
+            {module.lastBoosted(state) ? ' ×BOOST' : ''}
           </p>
         )}
       </div>
