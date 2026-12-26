@@ -563,8 +563,8 @@ describe('armor break', () => {
       events.push(...result.events);
     }
     if (!isRtBroken(state)) {
-      // A tier-3 Iron Man never broke this villain in the window: the contract makes that
-      // possible, so nothing is asserted about the window.
+      // A tier-3 Iron Man never broke this villain during the run: the contract makes that
+      // possible, so nothing is asserted about its duration.
       return;
     }
     expect(eventsOfType(events, 'armor_broken').length).toBe(1);

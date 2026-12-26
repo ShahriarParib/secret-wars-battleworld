@@ -155,7 +155,8 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD:/repo" \
             zricethezav/gitleaks:v8.30.1 \
-            detect --source /repo --verbose --redact --exit-code 1
+            detect --source /repo --verbose --redact --exit-code 1 \
+            --config /repo/.gitleaks.toml
 
       - name: Install frontend dependencies
         working-directory: frontend
