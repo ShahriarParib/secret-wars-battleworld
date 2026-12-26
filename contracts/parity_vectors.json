@@ -1,5 +1,5 @@
 {
-  "contract_version": "1.0.0",
+  "contract_version": "1.4.0",
   "note": "Golden vectors pinning the Python and TypeScript implementations of the formulas in contracts/game_rules.v1.json. Integer results must match exactly; mulberry32 floats are compared with a 1e-12 tolerance.",
   "float_tolerance": 1e-12,
   "vectors": [

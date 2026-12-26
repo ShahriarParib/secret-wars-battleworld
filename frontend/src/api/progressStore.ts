@@ -18,9 +18,10 @@ import { createProgression, parseProgression } from '../engine/progression';
 import type { KeyValueStore } from './client';
 import { defaultStore } from './client';
 
-const PROGRESS_KEY = 'swb.progress.v1';
-const REVISION_KEY = 'swb.progress-revision.v1';
-const DEFEATED_BARONS_KEY = 'swb.defeated-barons.v1';
+const STORAGE_NAMESPACE = 'swb';
+const PROGRESS_KEY = `${STORAGE_NAMESPACE}.progress.v1`;
+const REVISION_KEY = `${STORAGE_NAMESPACE}.progress-revision.v1`;
+const DEFEATED_BARONS_KEY = `${STORAGE_NAMESPACE}.defeated-barons.v1`;
 
 export interface ProgressionStore {
   read(rules: GameRules): Progression;
