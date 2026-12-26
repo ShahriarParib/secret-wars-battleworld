@@ -1,6 +1,6 @@
 """The server engine must match ``contracts/parity_vectors.json`` exactly.
 
-The same 20 golden vectors pin the TypeScript engine in
+The same 22 golden vectors pin the TypeScript engine in
 ``frontend/src/engine/tests/engine.test.ts``. Both sides passing the same file is what
 makes a client-submitted replay checkable: the server's re-run and the browser's run
 cannot disagree about the maths.
@@ -26,10 +26,10 @@ def _vector_ids() -> list[str]:
     return [str(vector["id"]) for vector in VECTORS["vectors"]]
 
 
-def test_twenty_unique_vectors_present() -> None:
+def test_twenty_two_unique_vectors_present() -> None:
     ids = _vector_ids()
-    assert len(ids) == 20
-    assert len(set(ids)) == 20
+    assert len(ids) == 22
+    assert len(set(ids)) == 22
 
 
 @pytest.mark.parametrize("vector", VECTORS["vectors"], ids=_vector_ids())
@@ -53,6 +53,7 @@ def test_vector(vector: dict[str, Any]) -> None:
                 target_broken=bool(data["target_broken"]),
                 crit_mult_pct=int(data["crit_mult_pct"]),
                 break_mult_pct=int(data["break_mult_pct"]),
+                body_part_pct=int(data["body_part_pct"]),
             )
             == vector["expected"]
         )

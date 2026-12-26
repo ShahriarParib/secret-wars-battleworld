@@ -469,3 +469,86 @@ the presentation can drift away from.
   was flagged under the old rule and has not been re-verified.
 - Doomstadt was not played end to end in the browser; the phase-transition fix is covered
   by stage tests that play the full raid and rebuild it from its own replay.
+
+---
+
+## Slice 06 — live three-lane combat, the rest of the roster, four trials
+
+Branch: `feat/06-live-combat-dodge`, cut from `dev` at `de05709`. The uncommitted
+`.gitignore` change that ignores `.puku/journey.mjs` and `.puku/journey-shots/` was
+carried onto this branch and is part of this PR, so `dev` is left clean.
+
+### What changed
+
+- `contracts/game_rules.v1.json` and its schema gained `combat.defense`,
+  `combat.hot_swap`, `timing.live` and the `ricochet`, `forge` and `sigil` trial
+  blocks. Lanes are fixed at 3 and the live simulation rate is `game.tick_rate_hz`
+  (60). A hero who has never been placed in a lane is outside the lane system, so a
+  replay that records no defence actions resolves exactly as it did before.
+- `frontend/src/engine/combatEngine.ts` and `backend/app/services/sim_engine.py` gained
+  lanes, guards, beam events, hot-swap state and actions, and deterministic
+  strike-lane progression (the lane is the villain's own turn count mod lanes). The
+  replay codecs on both sides gained the `l`, `g` and `s` tokens. The engine is still
+  pure: no `Math.random`, no `Date.now`, no DOM.
+- `frontend/src/game/liveCombat.ts` — a fixed-timestep presenter. It accumulates real
+  elapsed time and consumes it in whole ticks, so frame rate cannot change a fight.
+  Every decision goes through the replay's `applyAction`, so CTB stays authoritative
+  over actor selection: a cast is refused unless the queue picked that hero, and a
+  hot-swap works by raising a hero's charge, which is the queue's own currency. Lane
+  changes, guards, hot-swaps and Team-Ups are free interrupts and are recorded.
+- `frontend/src/ui/CombatScreen.tsx` was rewritten against it: three lanes on canvas
+  with red `DODGE!` and gold `REFLECT!` telegraph lanes, lane click/tap, `W`/`S` and
+  the arrows, `Space`/`Shift` guard, `1`–`3` skills, `Q`/`E`/`Tab` hot-swap and `T`
+  Team-Up. The ring minigame is gone.
+- `frontend/src/game/vfx/vectorRigs.ts` gained `captain_america`,
+  `thor_stormbreaker` and `doctor_strange` rigs — shield with its star, Stormbreaker,
+  cape and glowing eyes, the Cloak of Levitation with a rotating mandala — plus
+  `heroRigKind`, which maps a hero id to its rig. The Iron Man rig is unchanged.
+- `frontend/src/game/trials/` gained `vibraniumRicochet.ts`,
+  `bifrostForgeSurge.ts`, `sanctumSigilTrace.ts`, a shared `trialCommon.ts` and a
+  `index.ts` registry. `TrialScreen.tsx` now takes a trial id and drives whichever
+  module the contract names; the map lists all four. The party is every contract hero,
+  up to `game.max_heroes_per_run`.
+- `frontend/src/styles/global.css` — the sound toggle moved from bottom-right to
+  top-right, and the service-status panel now sits beneath it so the two cannot
+  overlap. It no longer covers `RETREAT`.
+- `backend/app/services/anti_cheat.py` — `presentation_floor_ms` now prices live
+  combat: a defence interrupt costs no presentation time, a villain turn costs its
+  telegraph, and a hero turn costs `timing.live.hero_ready_gap_ms`. No flat
+  `min_clear_ms` was reintroduced anywhere.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `scripts/contract_check.py` | contract OK: 4 heroes, 4 barons, 8 relics, Doom 3 phases / 3900 hp |
+| `scripts/gen_parity_vectors.py` | 20 vectors; `git diff --exit-code` on `parity_vectors.json` clean |
+| `uv run ruff check .` / `ruff format --check .` | clean |
+| `uv run mypy app tests` | no issues in 61 source files |
+| `uv run pytest --cov=app --cov-fail-under=80` | 328 passed; 85.25% |
+| `npm run lint` / `npm run typecheck` | clean |
+| `npm run test:ci` | 483 passed across 16 files; 93.42% statements |
+| `npm run build` | clean |
+| Engine purity scan (the CI step's own patterns) | no hits |
+| Docker Compose | rebuilt; `api`, `web`, `postgres`, `redis` healthy on `:8080` |
+| Browser journey (headless Chrome, 24 screenshots) | title, leaderboard, callsign/difficulty, map, all four trials, live combat, result, post-run leaderboard, phone-sized map; no console errors |
+| Live result | `Victory`, score 10000, rank B, `Verified by the server. Your result is on the board.` |
+| Database | `verification_status=verified`, `flag_reasons={"reasons":[]}`, 20 turns, 14917 ms |
+| Post-run leaderboard | 2 rows, stream status `LIVE` |
+
+### Still not done
+
+- The `review` skill was not executed: its file
+  (`~/.puku/skills-puku/review/SKILL.md`) is outside this workspace and cannot be read
+  from here. The diff was reviewed by hand instead.
+- Trivy is not installed here, so the CI image scans were not run locally.
+- Doomstadt was not played end to end in the browser, because the domain is gated on
+  every Baron being defeated and `DEMO_UNLOCK_ALL_DOMAINS` is off in this
+  environment. The phase transition is covered by `liveCombat.test.ts`, which plays
+  the whole raid, records a `phase_complete` per transition and rebuilds the raid from
+  its own replay.
+- The three new hero rigs and the three new trials were played in the browser and
+  captured, but the rig artwork was judged from screenshots only; no design review
+  beyond that was performed.
+- One legacy row from before the anti-cheat fix remains `flagged` in the development
+  database. It was flagged under the old rule and has not been re-verified.

@@ -1,25 +1,27 @@
 /**
- * Battleworld map: the starter slice of the campaign.
+ * Battleworld map: the campaign's nodes.
  *
- * Three nodes are live in this slice — the Iron Man trial, the Ultron-Prime domain, and the
- * sealed Doomstadt dome as a preview. The other Barons and the other three trials are shown
- * as locked panels so the shape of the campaign is visible without pretending they are
- * playable. The Doomstadt lock reads its message from the contract, and the gate is
- * evaluated by the engine's own `isDoomstadtUnlocked`, so the map can never disagree with
+ * Every hero trial the contract ships is playable, and so is every Baron domain. The
+ * Doomstadt dome is the one gated node: it opens only when the engine's own
+ * `isDoomstadtUnlocked` says every Baron has fallen, so the map can never disagree with
  * what a fight will allow.
  */
 
 import type { GameRules } from '../engine/rules';
-import { isDoomstadtUnlocked, missingBarons } from '../engine/rules';
+import { missingBarons } from '../engine/rules';
 import { doomstadtLockMessage } from '../engine/stateMachine';
+import { villainRigKind } from '../game/rtStage';
+import { RigPortrait } from './RigPortrait';
 import styles from './BattleworldMap.module.css';
 
 export interface BattleworldMapProps {
   readonly rules: GameRules;
   readonly defeatedBaronIds: readonly string[];
-  readonly onTrial: (trialId: string) => void;
+  /** Whether the server explicitly opened every domain for a development showcase. */
+  readonly doomstadtUnlocked?: boolean;
   readonly onDomain: (villainId: string) => void;
   readonly onLeaderboard: () => void;
+  readonly onStore: () => void;
   readonly onBack: () => void;
   readonly notice: string | null;
 }
@@ -27,19 +29,17 @@ export interface BattleworldMapProps {
 export function BattleworldMap({
   rules,
   defeatedBaronIds,
-  onTrial,
+  doomstadtUnlocked,
   onDomain,
   onLeaderboard,
+  onStore,
   onBack,
   notice,
 }: BattleworldMapProps) {
-  const trial = rules.trials.find((entry) => entry.arc !== undefined);
   const barons = rules.villains.filter((villain) => villain.baron);
   const doom = rules.villains.find((villain) => !villain.baron);
-  const unlocked = isDoomstadtUnlocked(rules, defeatedBaronIds);
   const missing = missingBarons(rules, defeatedBaronIds);
-  // Only the Ultron-Prime domain ships a fight in this slice.
-  const playableBaronId = barons.find((baron) => baron.id === 'ultron_prime')?.id;
+  const unlocked = doomstadtUnlocked || missing.length === 0;
 
   return (
     <section className={styles.screen} aria-labelledby="map-heading">
@@ -49,10 +49,27 @@ export function BattleworldMap({
           The domains await
         </h1>
         <p className={styles.lede}>
-          Clear the trial to earn your stripes, then take the fight to Ultron-Prime. The dome
-          opens when every Baron has fallen.
+          Take the fight to the Barons. Hero task games live on each hero card. The dome opens
+          when every Baron has fallen.
         </p>
       </header>
+
+      <nav className={styles.foot} aria-label="Battleworld actions">
+        <button type="button" className="comic-button comic-button--ghost" onClick={onBack}>
+          Back
+        </button>
+        <button type="button" className="comic-button comic-button--ghost" onClick={onLeaderboard}>
+          Hall of Records
+        </button>
+        <button
+          type="button"
+          className="comic-button comic-button--ghost"
+          onClick={onStore}
+          data-testid="map-store"
+        >
+          Store &amp; upgrades
+        </button>
+      </nav>
 
       {notice !== null && (
         <p className={styles.notice} role="status">
@@ -61,54 +78,17 @@ export function BattleworldMap({
       )}
 
       <div className={styles.grid}>
-        <article className={`comic-panel halftone-corners ${styles.node}`}>
-          <p className="comic-caption">Trial</p>
-          <h2 className={styles.nodeTitle}>{trial?.name ?? 'Arc Calibration'}</h2>
-          <p className={styles.nodeBody}>
-            Mark 85 arc reactor calibration. Three arcs, one gold sweet spot, thirty seconds.
-          </p>
-          <dl className={styles.stats}>
-            <div>
-              <dt>Rank S</dt>
-              <dd>{trial?.rank_cutoffs.S ?? 0}</dd>
-            </div>
-            <div>
-              <dt>Rank A</dt>
-              <dd>{trial?.rank_cutoffs.A ?? 0}</dd>
-            </div>
-            <div>
-              <dt>Rank B</dt>
-              <dd>{trial?.rank_cutoffs.B ?? 0}</dd>
-            </div>
-          </dl>
-          <button
-            type="button"
-            className="comic-button"
-            disabled={trial === undefined}
-            onClick={() => {
-              if (trial !== undefined) {
-                onTrial(trial.id);
-              }
-            }}
-          >
-            Start trial
-          </button>
-        </article>
-
         {barons.map((baron) => {
-          const playable = baron.id === playableBaronId;
           const defeated = defeatedBaronIds.includes(baron.id);
           return (
-            <article
-              key={baron.id}
-              className={`comic-panel ${styles.node} ${playable ? '' : styles.locked}`}
-            >
+            <article key={baron.id} className={`comic-panel ${styles.node}`}>
+              <RigPortrait kind={villainRigKind(baron.id)} tier={3} facing={-1} className={styles.portrait} />
               <p className="comic-caption">{defeated ? 'Cleared' : 'Domain'}</p>
               <h2 className={styles.nodeTitle}>{baron.name}</h2>
               <p className={styles.nodeBody}>
-                {playable
-                  ? 'A Baron of Battleworld. Break the armor, stagger it, finish it.'
-                  : 'Sealed in this slice. The domain opens in a later build.'}
+                {defeated
+                  ? 'This domain is cleared. Run it again for a better score.'
+                  : 'A Baron of Battleworld. Break the armor, stagger it, finish it.'}
               </p>
               <dl className={styles.stats}>
                 <div>
@@ -127,12 +107,11 @@ export function BattleworldMap({
               <button
                 type="button"
                 className="comic-button comic-button--danger"
-                disabled={!playable}
                 onClick={() => {
                   onDomain(baron.id);
                 }}
               >
-                {playable ? 'Assault' : 'Locked'}
+                {defeated ? 'Run again' : 'Assault'}
               </button>
             </article>
           );
@@ -140,6 +119,7 @@ export function BattleworldMap({
 
         {doom !== undefined && (
           <article className={`comic-panel ${styles.node} ${styles.doom}`}>
+            <RigPortrait kind={villainRigKind(doom.id)} tier={3} facing={-1} className={styles.portrait} />
             <p className="comic-caption">{unlocked ? 'Dome open' : 'Dome sealed'}</p>
             <h2 className={styles.nodeTitle}>{doom.name}</h2>
             <p className={styles.nodeBody}>
@@ -159,21 +139,20 @@ export function BattleworldMap({
                 <dd>{missing.length}</dd>
               </div>
             </dl>
-            <button type="button" className="comic-button comic-button--ghost" disabled>
-              {unlocked ? 'Coming in the next slice' : 'Sealed'}
+            <button
+              type="button"
+              className="comic-button comic-button--danger"
+              disabled={!unlocked}
+              onClick={() => {
+                onDomain(doom.id);
+              }}
+            >
+              {unlocked ? 'Storm Doomstadt' : 'Sealed'}
             </button>
           </article>
         )}
       </div>
 
-      <footer className={styles.foot}>
-        <button type="button" className="comic-button comic-button--ghost" onClick={onBack}>
-          Back
-        </button>
-        <button type="button" className="comic-button comic-button--ghost" onClick={onLeaderboard}>
-          Hall of Records
-        </button>
-      </footer>
     </section>
   );
 }

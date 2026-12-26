@@ -160,6 +160,15 @@ class PlayerProgression(Base):
     trial_ranks: Mapped[dict[str, Any]] = mapped_column(JSONDict(), nullable=False)
     relics: Mapped[dict[str, Any]] = mapped_column(JSONDict(), nullable=False)
     barons_defeated: Mapped[dict[str, Any]] = mapped_column(JSONDict(), nullable=False)
+    #: The real-time progression profile: coins, per-hero records and task state, as one
+    #: validated JSON object. Null until the player first syncs.
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSONDict(), nullable=True)
+    #: How many times ``profile`` has been written. A client sends the revision it read,
+    #: so a write from a second device that never saw the latest profile is refused
+    #: rather than silently overwriting it.
+    profile_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         TimestampTZ, nullable=False, default=utc_now, onupdate=utc_now
     )

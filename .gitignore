@@ -41,3 +41,12 @@ Thumbs.db
 *.log
 *.sqlite3
 *.db
+
+# Browser-journey evidence: the driver and the screenshots it captures are local
+# verification output, not source. The findings they support are recorded in
+# docs/PUKU_SKILLS_LOG.md.
+.puku/journey.mjs
+.puku/journey-shots/
+.puku/*-journey.mjs
+.puku/*-shots/
+.puku/*-shots-*/

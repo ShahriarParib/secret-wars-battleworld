@@ -34,7 +34,7 @@ def test_load_returns_the_contract_and_its_digest() -> None:
     clear_cache()
     rules, digest = load_rules(str(RULES_PATH))
 
-    assert rules["contract_version"] == "1.0.0"
+    assert rules["contract_version"] == "1.4.0"
     assert len(digest) == 64
 
 

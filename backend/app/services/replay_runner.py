@@ -55,12 +55,23 @@ def apply_action(
             state, action["synergy_id"], hero_id_at(state, action["hero"])
         )
 
+    if kind == "lane":
+        return sim_engine.perform_lane_change(
+            state, hero_id_at(state, action["hero"]), action["lane"]
+        )
+
+    if kind == "guard":
+        return sim_engine.perform_guard(state, hero_id_at(state, action["hero"]))
+
+    if kind == "swap":
+        return sim_engine.perform_hot_swap(state, hero_id_at(state, action["hero"]))
+
     if kind == "ability":
         advanced, actor_id = sim_engine.advance_to_next_actor(state)
         hero_id = hero_id_at(advanced, action["hero"])
         if actor_id != hero_id:
             raise ReplayError(f"turn queue picked {actor_id}, replay expected {hero_id}")
-        return sim_engine.perform_hero_action(advanced, hero_id, action["slot"])
+        return sim_engine.perform_hero_action(advanced, hero_id, action["slot"], action.get("part"))
 
     if kind == "villain":
         advanced, actor_id = sim_engine.advance_to_next_actor(state)

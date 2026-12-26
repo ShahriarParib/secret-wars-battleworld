@@ -5,16 +5,17 @@
  * locally, clearly labelled as unverified. The two are never mixed: a verified run shows the
  * server's score and rank, and a local run says so in the same place the number is.
  *
- * The style tally (perfect locks, parries) is shown as flavour and explicitly excluded from
- * the score, because timing is presentation and the engine never sees it.
+ * The defence tally (dodges, guards, reflects, swaps) is shown as flavour and explicitly
+ * excluded from the score: every one of those inputs is recorded in the replay and
+ * re-derived by the server, but the score itself comes from the fight alone.
  */
 
-import type { StageResult } from '../game/stage/combatStage';
+import type { LiveResult } from '../game/liveCombat';
 import type { FinishMatchResponse } from '../api/client';
 import styles from './ResultScreen.module.css';
 
 export interface ResultScreenProps {
-  readonly result: StageResult;
+  readonly result: LiveResult;
   readonly villainName: string;
   readonly difficultyId: string;
   readonly verification: FinishMatchResponse | null;
@@ -78,8 +79,9 @@ export function ResultScreen({
         ) : null}
 
         <p className={styles.styleLine}>
-          Style {result.style} — {result.perfects} perfect locks, {result.parries} parries. Not part
-          of the score.
+          Defence {result.dodges + result.guards + result.reflects + result.swaps} —{' '}
+          {result.dodges} dodges, {result.guards} guards, {result.reflects} reflects,{' '}
+          {result.swaps} swaps. Not part of the score.
         </p>
 
         <p className={styles.verdict} data-testid="result-verdict">
