@@ -107,6 +107,27 @@ export function App() {
     new URLSearchParams(window.location.search).has('new'),
   );
   const [progression, setProgression] = useState<Progression>(() => store.read(rules));
+
+  // A token saved against a replaced or reset server cannot authenticate. Remove it up front
+  // so the player gets the callsign form instead of repeated "Invalid bearer token" errors.
+  useEffect(() => {
+    const stored = client.profile();
+    if (stored === null || !stored.online) {
+      return;
+    }
+    let cancelled = false;
+    void client.validateStoredProfile().then((status) => {
+      if (cancelled || status !== 'invalid') {
+        return;
+      }
+      setProfile(null);
+      setShowRegistration(true);
+      setIntroError('Your saved profile is no longer valid on this server. Create a new callsign.');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
   const progressionRef = useRef(progression);
   progressionRef.current = progression;
 
@@ -936,7 +957,7 @@ export function App() {
         <div key={machine.state} className="app-screen" data-screen={machine.state}>
           {screen}
         </div>
-        {introError !== null && machine.state !== 'TITLE' && (
+        {introError !== null && (
           <p className="app-intro-error" role="status">
             {introError}
           </p>
