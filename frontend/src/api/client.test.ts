@@ -252,6 +252,27 @@ describe('me', () => {
 
     expect(result).toEqual({ ok: false, error: 'Profile response was malformed', status: null });
   });
+
+  it('removes a stored profile the server no longer recognizes', async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(json({ detail: 'Invalid bearer token' }, 401)),
+    );
+    const store = memoryStore({ 'swb.profile.v1': JSON.stringify(ONLINE_PROFILE) });
+    const client = clientWith(fetchImpl, store);
+
+    await expect(client.validateStoredProfile()).resolves.toBe('invalid');
+    expect(client.profile()).toBeNull();
+  });
+
+  it('keeps the stored profile during a temporary server failure', async () => {
+    const fetchImpl = vi.fn(() => Promise.resolve(new Response('boom', { status: 500 })));
+    const client = clientWith(fetchImpl, memoryStore({
+      'swb.profile.v1': JSON.stringify(ONLINE_PROFILE),
+    }));
+
+    await expect(client.validateStoredProfile()).resolves.toBe('unavailable');
+    expect(client.profile()).toEqual(ONLINE_PROFILE);
+  });
 });
 
 describe('startMatch', () => {
