@@ -1,3 +1,5 @@
+import { resolveBaseUrl } from './client';
+
 export interface Health {
   status: string;
 }
@@ -8,7 +10,7 @@ export type HealthState =
   | { kind: 'error'; message: string };
 
 export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
-  const response = await fetch('/api/v1/healthz', {
+  const response = await fetch(`${resolveBaseUrl()}/v1/healthz`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     signal: signal ?? null,

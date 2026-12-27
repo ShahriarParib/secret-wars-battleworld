@@ -1,9 +1,11 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { apiClient } from './api/client';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  apiClient().clearProfile();
 });
 
 describe('App', () => {
@@ -52,5 +54,37 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByTestId('health-error')).toHaveTextContent('HTTP 503');
     });
+  });
+
+  it('asks for a new callsign when the server rejects the saved profile', async () => {
+    apiClient().setProfile({
+      player_id: 'stale-player',
+      display_name: 'Stale Player',
+      token: 'stale-token',
+      online: true,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/v1/players/me')) {
+          return Promise.resolve(new Response('Invalid bearer token', { status: 401 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ status: 'ok' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Callsign')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('no longer valid');
+    expect(apiClient().profile()).toBeNull();
   });
 });

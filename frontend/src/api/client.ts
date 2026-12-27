@@ -616,6 +616,25 @@ export class ApiClient {
     }
   }
 
+  /**
+   * Check whether the stored server token still identifies a player.
+   *
+   * An unauthorized token is removed because it can never recover on its own. Network and
+   * server failures leave the profile intact so a temporary outage does not sign the player
+   * out.
+   */
+  async validateStoredProfile(): Promise<'valid' | 'invalid' | 'unavailable'> {
+    const result = await this.me();
+    if (result.ok) {
+      return 'valid';
+    }
+    if (result.status === 401 || result.status === 403) {
+      this.clearProfile();
+      return 'invalid';
+    }
+    return 'unavailable';
+  }
+
   /** Open a match and receive the server's seed. */
   async startMatch(
     request: StartMatchRequest,

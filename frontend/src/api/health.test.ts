@@ -2,6 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { fetchHealth } from './health';
 
 describe('fetchHealth', () => {
+  it('uses the configured API base URL', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ status: 'ok' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchHealth();
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/healthz', expect.any(Object));
+    vi.unstubAllGlobals();
+  });
+
   it('returns the status string from a well-formed payload', async () => {
     vi.stubGlobal(
       'fetch',
