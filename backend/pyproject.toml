@@ -8,7 +8,7 @@ license = { text = "UNLICENSED" }
 authors = [{ name = "Secret Wars: Battleworld contributors" }]
 
 dependencies = [
-    "fastapi==0.168.4",
+    "fastapi==0.168.5",
     "uvicorn[standard]==0.58.0",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
@@ -18,7 +18,7 @@ dependencies = [
     "redis==8.2.1",
     "prometheus-client==0.27.0",
     "python-json-logger==4.2.0",
-    "jsonschema==4.23.0",
+    "jsonschema==4.26.0",
 ]
 
 [project.optional-dependencies]
@@ -123,5 +123,5 @@ exclude_lines = [
 
 [dependency-groups]
 dev = [
-    "aiosqlite==0.21.0",
+    "aiosqlite==0.22.1",
 ]
