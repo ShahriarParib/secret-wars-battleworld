@@ -6,7 +6,7 @@
 #
 # Build context is the repository root so the gameplay contract can be baked in:
 #   docker build -f backend/Dockerfile .
-FROM python:3.12.16-slim-bookworm AS builder
+FROM python:3.15.3-slim-bookworm AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -25,7 +25,7 @@ COPY backend/ ./
 RUN uv sync --frozen --no-dev
 
 # Stage 2: minimal runtime, non-root.
-FROM python:3.12.16-slim-bookworm AS runtime
+FROM python:3.15.3-slim-bookworm AS runtime
 
 LABEL org.opencontainers.image.title="secret-wars-battleworld-api" \
       org.opencontainers.image.description="Secret Wars: Battleworld API (non-commercial fan project)" \
