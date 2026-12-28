@@ -33,7 +33,7 @@ RUN npm run build \
     && npm prune --omit=dev
 
 # Stage 2: serve with an unprivileged Nginx (runs as UID 101 by default).
-FROM nginxinc/nginx-unprivileged:1.27.5-alpine3.21-slim AS runtime
+FROM nginxinc/nginx-unprivileged:1.28.0-alpine3.21-slim AS runtime
 
 LABEL org.opencontainers.image.title="secret-wars-battleworld-web" \
       org.opencontainers.image.description="Secret Wars: Battleworld frontend (non-commercial fan project)" \
